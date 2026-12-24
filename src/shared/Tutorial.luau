@@ -119,7 +119,9 @@ Tutorial.STEPS = {
 	},
 	-- (the neighbour before the Attack bar: a first attack at 20% keeps an army
 	-- at home; in RoWorld's first order of steps players sent everything)
-	{ id = "attack", touch = "Tap %s, then press ATTACK", desktop = "Click %s, then press ATTACK" },
+	-- (one tap since 2026-12-24: with the attack card in between, 28% of phone
+	-- players who got here stopped here, against 14% on tablets)
+	{ id = "attack", touch = "Tap %s to attack!", desktop = "Click %s to attack!" },
 	{
 		id = "ratio",
 		touch = "Tap 35% below. Keep troops home!",

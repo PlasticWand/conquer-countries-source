@@ -16,6 +16,9 @@ local Skins = require(Shared.Store.Skins)
 
 local Dossier = require(script.Parent.Parent.Dossier)
 local Kit = require(script.Parent.Parent.Kit)
+local LivePrices = require(script.Parent.Parent.LivePrices)
+local OddsSheet = require(script.Parent.OddsSheet)
+local Profile = require(game:GetService("ReplicatedStorage").Shared.Store.Profile)
 local Theme = require(script.Parent.Parent.Theme)
 local UiAssets = require(script.Parent.Parent.UiAssets)
 
@@ -37,7 +40,9 @@ export type Handle = { root: Frame, close: () -> () }
 -- row (as the Arsenal's), the price and SUBSCRIBE in a strip under them
 -- (Bruno, 2026-11-09).
 -- `onPrompt` runs when SUBSCRIBE shows Roblox's prompt (the Store funnel).
-function GeneralOffer.open(host: Instance, subscribed: boolean, onPrompt: (() -> ())?): Handle
+-- `view`: the profile view (the crate odds; no crates for players Roblox
+-- bars from paid random items: stars instead).
+function GeneralOffer.open(host: Instance, subscribed: boolean, onPrompt: (() -> ())?, view: any?): Handle
 	local w: Dossier.Window
 	if Dossier.phone() then
 		Dossier.style = { wash = Color3.fromHex("#E6A817"), art = "banner_general" }
@@ -65,7 +70,9 @@ function GeneralOffer.open(host: Instance, subscribed: boolean, onPrompt: (() ->
 	local skinId = Catalog.generalSkin(os.time())
 	local skin = if skinId then Skins.get(skinId) else nil
 	local PERKS = {
-		{ title = "A CRATE A DAY", line = "Every day you play: a skin or a country flag you don't own yet" },
+		if view and view.noRandom
+			then { title = "STARS A DAY", line = `{Kit.commas(Profile.CRATE_STARS)} stars every day you play` }
+			else { title = "A CRATE A DAY", line = "Every day you play: a skin or a country flag you don't own yet" },
 		{ title = "+50% STARS", line = "On every match, on top of 2x Stars" },
 		{ title = "THE MONTH'S SKIN", line = if skin then `{skin.name}: yours to keep` else "Yours to keep" },
 	}
@@ -101,6 +108,16 @@ function GeneralOffer.open(host: Instance, subscribed: boolean, onPrompt: (() ->
 		typed({ Text = perk.line, TextColor3 = C.inkBlack, TextSize = math.round(20 * k), TextWrapped = true, AutomaticSize = Enum.AutomaticSize.None, TextYAlignment = Enum.TextYAlignment.Top, Position = at(22, 306), Size = sz(cardW - 44, 80), Parent = card })
 	end
 
+	if view and not view.noRandom then
+		local see = Kit.new("TextButton", { Name = "SeeAllOdds", Text = "", AutoButtonColor = false, BackgroundColor3 = C.manila, BorderSizePixel = 0, Position = at(x0 + 40, 372), Size = sz(cardW - 80, 32), ZIndex = 5, Parent = w.body })
+		Kit.corner(math.round(5 * k)).Parent = see
+		stencil({ Text = OddsSheet.BUTTON, TextSize = math.round(22 * k), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ZIndex = 6, Parent = see })
+		see.Activated:Connect(function()
+			Dossier.click()
+			OddsSheet.open(w.window, view.owned, k)
+		end)
+	end
+
 	-- The strip under them: SUBSCRIBE and the price, or the General's welcome.
 	if subscribed then
 		local stamp = Kit.new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = at(REF_W / 2, 476), Size = sz(560, 70), Rotation = -2, Parent = w.body })
@@ -114,7 +131,7 @@ function GeneralOffer.open(host: Instance, subscribed: boolean, onPrompt: (() ->
 		stencil({ Text = "SUBSCRIBE", TextSize = math.round(40 * k), LayoutOrder = 1, Parent = row })
 		stencil({ Text = "·", TextSize = math.round(40 * k), LayoutOrder = 2, Parent = row })
 		Kit.new("ImageLabel", { BackgroundTransparency = 1, Image = UiAssets.robux, ImageColor3 = C.inkBlack, Size = sz(34, 34), LayoutOrder = 3, Parent = row })
-		stencil({ Text = `{Catalog.SUBSCRIPTION.robux} / MONTH`, TextSize = math.round(40 * k), LayoutOrder = 4, Parent = row })
+		stencil({ Text = `{LivePrices.of("general")} / MONTH`, TextSize = math.round(40 * k), LayoutOrder = 4, Parent = row })
 		for _, t in { { 50, -1 }, { 510, 1 } } do
 			Dossier.art("red_tape", { AnchorPoint = Vector2.new(0.5, 0.5), Position = at(t[1], 14), Size = sz(96, 26), Rotation = -40 * t[2], ScaleType = Enum.ScaleType.Stretch, ZIndex = 3, Parent = plate })
 		end

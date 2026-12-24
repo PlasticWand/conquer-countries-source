@@ -1,4 +1,5 @@
--- lune run tests/run [filter]
+-- lune run tests/run [filter]     every spec (filter: part of a case's name)
+-- lune run tests/run @<Spec>      one spec file (scripts/test_parallel.py)
 -- Runs every tests/*.spec.luau. A spec returns function(t) and registers
 -- cases with t.test(name, fn); assertions raise errors.
 
@@ -14,7 +15,11 @@ Harness.require(Shared.Signal).onError = function(message: any)
 	error(message, 0)
 end
 
-local filter = process.args[1]
+local filter: string? = process.args[1]
+local only: string? = if filter then filter:match("^@(.+)$") else nil
+if only then
+	filter = nil
+end
 
 local passed, failed = 0, 0
 local failures: { string } = {}
@@ -85,7 +90,7 @@ end
 
 local specs = {}
 for _, entry in fs.readDir("tests") do
-	if entry:match("%.spec%.luau$") then
+	if entry:match("%.spec%.luau$") and (only == nil or entry == `{only}.spec.luau`) then
 		table.insert(specs, entry)
 	end
 end

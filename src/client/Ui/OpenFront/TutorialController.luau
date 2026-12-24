@@ -100,6 +100,8 @@ local TIPS: { [string]: { icon: string, touch: string, desktop: string, again: b
 		desktop = "You reached the sea. Click a distant coast to send a boat invasion.",
 	},
 }
+-- How near the attack step's mark a tap counts as on it (screen px).
+local ATTACK_REACH = 70
 local PRIORITY = { "attacked", "floor", "select", "expand", "contact", "ratio", "city", "boat" }
 local TIP_LIFETIME = 16
 -- What the tutorial's steps taught is not said again as a tip.
@@ -957,6 +959,12 @@ function TutorialController._frameTutorial(self: any, dt: number)
 	end
 end
 
+-- Whether a tap on a nation attacks at once now: the tutorial's attack step.
+function TutorialController.oneTapAttack(self: any): boolean
+	local step = if self.run.active then Tutorial.STEPS[self.run.i] else nil
+	return step ~= nil and step.id == "attack"
+end
+
 -- A map tap during the tutorial's expand and attack steps (OpenFrontClient's
 -- onTap): one that would do nothing (your own land, water, impassable land)
 -- within twice the mark's outer ring counts as its tile (Bruno, 2026-11-16:
@@ -975,11 +983,15 @@ function TutorialController.redirectTap(self: any, tile: number): number
 	if actionsUi and actionsUi.chosen ~= nil then
 		return tile
 	end
-	if state:ownerAt(tile) ~= state.you and self.deps.isLand(tile) then
+	-- Attacking: a tap on empty land beside the mark is a miss too (it used to
+	-- expand instead, and a neighbour is small on a phone).
+	local attacking = self:oneTapAttack() and state:ownerAt(tile) ~= state:ownerAt(self.markTile)
+	if not attacking and state:ownerAt(tile) ~= state.you and self.deps.isLand(tile) then
 		return tile
 	end
 	local p = self.deps.tileToScreen(tile)
-	if p and (p - at).Magnitude <= self.markReach then
+	local reach = if attacking then math.max(self.markReach, ATTACK_REACH) else self.markReach
+	if p and (p - at).Magnitude <= reach then
 		return self.markTile
 	end
 	return tile

@@ -34,7 +34,8 @@
 -- (seconds into a match a player left without ever attacking in it; only for
 -- match members, never a hub's teleports), MatchMinutes, Placement,
 -- TutorialSkippedAtStep, TutorialPassedOver (a step passed over, not done),
--- LeftMatchAlive (minutes alive in a match left before its result).
+-- LeftMatchAlive (minutes alive in a match left before its result; since
+-- 2026-12-24 with fields: map, kind, and land share with "attacked"/"calm").
 -- Server health (2026-11-15 review: Creator Hub's server heartbeat P10 read
 -- about 5), once a minute per running match, logged against one of its
 -- players: ServerFps (this server's Heartbeat rate over the minute),
@@ -219,14 +220,26 @@ end
 -- finished"). Otherwise they left while still in it: LeftMatchAlive (value:
 -- minutes alive) and no "Match finished" (2026-11-12: leaving counted as
 -- finishing, so the funnels overstated it).
-function Analytics.matchFinished(player: Player, before: number, minutes: number, placement: number, matchId: string, sawResult: boolean)
+-- `left` (someone who quit alive): the map, the kind of match and how it was
+-- going, as LeftMatchAlive's three fields.
+function Analytics.matchFinished(player: Player, before: number, minutes: number, placement: number, matchId: string, sawResult: boolean, left: { map: string, kind: string, state: string }?)
 	if sawResult then
 		if before == 0 then
 			step(player, "finished")
 		end
 		matchStep(player, matchId, 6)
 	else
-		custom(player, "LeftMatchAlive", math.floor(minutes * 10) / 10)
+		local value = math.floor(minutes * 10) / 10
+		trace(`custom LeftMatchAlive = {value} ({if left then `{left.map}, {left.kind}, {left.state}` else "?"})`)
+		if ENABLED then
+			pcall(function()
+				AnalyticsService:LogCustomEvent(player, "LeftMatchAlive", value, if left then {
+					[Enum.AnalyticsCustomFieldKeys.CustomField01.Name] = left.map,
+					[Enum.AnalyticsCustomFieldKeys.CustomField02.Name] = left.kind,
+					[Enum.AnalyticsCustomFieldKeys.CustomField03.Name] = left.state,
+				} else nil)
+			end)
+		end
 	end
 	custom(player, "MatchMinutes", math.floor(minutes * 10) / 10)
 	custom(player, "Placement", placement)
@@ -288,10 +301,10 @@ function Analytics.referralPaid(player: Player, friends: number)
 	custom(player, "ReferralPaid", friends)
 end
 
--- A rewarded video ad for a free crate: 1 when it played to the end
+-- A rewarded video ad for stars (RewardedAdCrate until 2026-12-24): 1 when it played to the end
 -- (the crate is granted), 0 when it was cut short or failed.
 function Analytics.adWatched(player: Player, completed: boolean)
-	custom(player, "RewardedAdCrate", if completed then 1 else 0)
+	custom(player, "RewardedAdStars", if completed then 1 else 0)
 end
 
 -- Something bought with stars (Bruno, 2026-11-16: "Measure star buys"): an

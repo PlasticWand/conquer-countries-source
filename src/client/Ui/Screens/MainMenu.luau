@@ -1329,7 +1329,7 @@ function MainMenu.setProfile(self: any, view: { [string]: any })
 	self.starterTimer.Text = if gift then "FREE" elseif view.starter == "ready" then "NEW · 48 HOURS" else ""
 	self:_paintDeal()
 	if self.generalCard then
-		self.generalCard.setLine(if view.general == true then "Your perks are on" else "A crate a day, +50% stars")
+		self.generalCard.setLine(if view.general == true then "Your perks are on" elseif view.noRandom then "2,500 stars a day, +50% stars" else "A crate a day, +50% stars")
 	end
 	-- The Campaign card: the season, your tier, the XP bar, and how many
 	-- rewards wait to be claimed.

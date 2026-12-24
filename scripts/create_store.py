@@ -208,7 +208,7 @@ def main():
         if name in have[kind]:
             result[key] = {"id": have[kind][name], "note": "already existed"}
             continue
-        fields = {"name": name, "description": description, "price": str(price), "isForSale": "true", "isRegionalPricingEnabled": "true"}
+        fields = {"name": name, "description": description, "price": str(price), "isForSale": "true", "isManagedPricingEnabled": "true"}
         body, ctype = multipart(fields, icon(key) if key in ICONS else None)
         status, text = call("POST", CREATE[kind], body, ctype)
         try:

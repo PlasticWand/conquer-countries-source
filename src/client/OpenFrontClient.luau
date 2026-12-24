@@ -679,15 +679,15 @@ function OpenFrontClient.start()
 		useBoost = function(which: string, tile: number?)
 			boost(which, tile)
 		end,
-		-- The result card's FREE CRATE: the server shows Roblox's rewarded
-		-- video; when it completes Roblox grants the crate like a purchase
+		-- The result card's stars for an ad: the server shows Roblox's rewarded
+		-- video; when it completes Roblox grants the stars like a purchase
 		-- (the menu's Granted handler opens it).
 		watchAd = function()
 			task.spawn(function()
 				local shop = remotes:FindFirstChild("Shop") :: RemoteFunction?
 				if shop then
 					pcall(function()
-						shop:InvokeServer({ op = "adCrate" })
+						shop:InvokeServer({ op = "adReward" })
 					end)
 				end
 			end)
@@ -733,7 +733,7 @@ function OpenFrontClient.start()
 	menu.starsGained = function(gained: number)
 		audio:play("menu.stars")
 		hud:showStars(gained, menu.view)
-		-- A rewarded ad's free crate, when Roblox has one for this player.
+		-- A rewarded ad's stars, when Roblox has one for this player.
 		task.spawn(function()
 			local ok, res = pcall(function(): any
 				return game:GetService("AdService"):GetAdAvailabilityNowAsync(Enum.AdFormat.RewardedVideo)
@@ -865,7 +865,8 @@ function OpenFrontClient.start()
 			return orderRatio()
 		end,
 		selectBeforeAttack = function(): boolean
-			return menu.settings.selectBeforeAttack ~= false
+			-- (the tutorial's attack is one tap)
+			return menu.settings.selectBeforeAttack ~= false and not (tutorial ~= nil and tutorial:oneTapAttack())
 		end,
 		playerColor = hudActions.playerColor,
 		sound = hudActions.sound,

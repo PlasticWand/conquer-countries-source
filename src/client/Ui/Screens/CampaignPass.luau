@@ -20,6 +20,9 @@ local Pass = require(Shared.Store.Pass)
 local Art = require(script.Parent.Parent.Art)
 local Dossier = require(script.Parent.Parent.Dossier)
 local Kit = require(script.Parent.Parent.Kit)
+local LivePrices = require(script.Parent.Parent.LivePrices)
+local Profile = require(game:GetService("ReplicatedStorage").Shared.Store.Profile)
+local OddsSheet = require(script.Parent.OddsSheet)
 local Theme = require(script.Parent.Parent.Theme)
 local UiAssets = require(script.Parent.Parent.UiAssets)
 local Shops = require(script.Parent.Shops)
@@ -92,7 +95,8 @@ local function toneOf(r: Pass.Reward): (string, Catalog.Cosmetic?)
 	return if (r.crates or 0) > 0 then "crate" else "stars", nil
 end
 
-local function caption(r: Pass.Reward, best: Catalog.Cosmetic?): string
+-- `barred`: a paid crate this player gets as stars (Profile.paidCrate).
+local function caption(r: Pass.Reward, best: Catalog.Cosmetic?, barred: boolean?): string
 	if best then
 		if best.kind == "title" then
 			return if r.stars then "TITLE + STARS" else "TITLE"
@@ -100,6 +104,9 @@ local function caption(r: Pass.Reward, best: Catalog.Cosmetic?): string
 		local extra = #(r.items or {}) - 1
 		return string.upper(best.name) .. (if extra > 0 then ` +{extra}` else "")
 	elseif (r.crates or 0) > 0 then
+		if barred then
+			return Kit.commas((r.crates or 0) * Profile.CRATE_STARS + (r.stars or 0))
+		end
 		return if r.crates == 1 then "1 CRATE" else `{r.crates} CRATES`
 	end
 	return Kit.commas(r.stars or 0)
@@ -303,7 +310,7 @@ function CampaignPass.open(host: Instance, ctx: Ctx): Kit.Modal
 		else
 			Kit.glyph("star", { ImageColor3 = WHITE, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, ts(14)), Size = sz(picH * 0.75, picH * 0.75), ZIndex = 5, Parent = cell })
 		end
-		local label = stencil({ Text = caption(reward, best), TextSize = ts(18), TextColor3 = WHITE, TextTruncate = Enum.TextTruncate.AtEnd, AutomaticSize = Enum.AutomaticSize.None, TextXAlignment = Enum.TextXAlignment.Center, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -ts(6)), Size = UDim2.new(1, -ts(8), 0, ts(22)), ZIndex = 5, Parent = cell })
+		local label = stencil({ Text = caption(reward, best, track == "premium" and view.noRandom == true), TextSize = ts(18), TextColor3 = WHITE, TextTruncate = Enum.TextTruncate.AtEnd, AutomaticSize = Enum.AutomaticSize.None, TextXAlignment = Enum.TextXAlignment.Center, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -ts(6)), Size = UDim2.new(1, -ts(8), 0, ts(22)), ZIndex = 5, Parent = cell })
 		Kit.new("UIStroke", { Color = BLACK, Thickness = 1.5, Transparency = 0.35, Parent = label })
 		if done then
 			local veil = Kit.new("Frame", { BackgroundColor3 = BLACK, BackgroundTransparency = 0.5, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), ZIndex = 6, Parent = cell })
@@ -360,7 +367,7 @@ function CampaignPass.open(host: Instance, ctx: Ctx): Kit.Modal
 	local strip = Kit.new("Frame", { Name = "Strip", BackgroundColor3 = Color3.fromHex("#0A120E"), BorderSizePixel = 0, Position = at(0, STRIP_Y), Size = sz(REF_W, STRIP_H + 10), ZIndex = 8, Parent = body })
 	local buyW = if pass.premium then 0 else 290
 	local chipsX = 132
-	local chipsW = REF_W - chipsX - 16 - (if buyW > 0 then buyW + 16 else 0)
+	local chipsW = REF_W - chipsX - 16 - (if buyW > 0 then buyW + 16 + (if view.noRandom then 0 else 114) else 0)
 	local showing: string = memo.passMissions or "daily"
 	local chipsHost = Kit.new("Frame", { BackgroundTransparency = 1, Position = at(chipsX, 10), Size = sz(chipsW, STRIP_H - 18), ZIndex = 8, Parent = strip })
 	local tabs: { [string]: TextButton } = {}
@@ -408,6 +415,16 @@ function CampaignPass.open(host: Instance, ctx: Ctx): Kit.Modal
 		end)
 	end
 	paintChips()
+	-- (the premium track has crates in it: their odds, before buying)
+	if not pass.premium and not view.noRandom then
+		local see = Kit.new("TextButton", { Name = "SeeAllOdds", Text = "", AutoButtonColor = false, BackgroundColor3 = Color3.fromHex("#22302A"), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0), Position = at(REF_W - 16 - buyW - 10, 10), Size = sz(104, 64), ZIndex = 8, Parent = strip })
+		Kit.corner(ts(6)).Parent = see
+		stencil({ Text = "CRATE ODDS", TextSize = ts(18), TextColor3 = Color3.fromHex("#C9D4C2"), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ZIndex = 8, Parent = see })
+		see.Activated:Connect(function()
+			Dossier.click()
+			OddsSheet.open(window, view.owned, k)
+		end)
+	end
 	if not pass.premium then
 		local product = Catalog.product("campaignPass") :: Catalog.Product
 		local buy = Kit.new("TextButton", { Name = "Premium", Text = "", AutoButtonColor = false, BackgroundColor3 = WHITE, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0), Position = at(REF_W - 16, 8), Size = sz(buyW, STRIP_H - 14), ZIndex = 8, Parent = strip })
@@ -421,7 +438,7 @@ function CampaignPass.open(host: Instance, ctx: Ctx): Kit.Modal
 		row.ZIndex = 8
 		stencil({ Text = "PREMIUM", TextSize = ts(30), TextColor3 = Color3.fromHex("#3B2200"), LayoutOrder = 1, ZIndex = 8, Parent = row })
 		P.robuxMark(row, ts(28), 2)
-		stencil({ Text = tostring(product.price), TextSize = ts(30), TextColor3 = Color3.fromHex("#3B2200"), LayoutOrder = 3, ZIndex = 8, Parent = row })
+		stencil({ Text = tostring(LivePrices.of(product.key)), TextSize = ts(30), TextColor3 = Color3.fromHex("#3B2200"), LayoutOrder = 3, ZIndex = 8, Parent = row })
 		Kit.new("TextLabel", { BackgroundTransparency = 1, Text = "2 skins, 3 flags, 4 titles, match effects", FontFace = F.bodyBold, TextSize = ts(15), TextColor3 = Color3.fromHex("#5A3A00"), Position = UDim2.fromScale(0, 0.58), Size = UDim2.fromScale(1, 0.36), ZIndex = 8, Parent = buy })
 		for _, d in row:GetDescendants() do
 			if d:IsA("GuiObject") then

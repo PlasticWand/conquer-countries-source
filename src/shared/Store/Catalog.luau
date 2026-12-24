@@ -388,6 +388,11 @@ end
 -- Star packs (Bruno, 2026-11-16: "Star top-ups", these four): Robux for
 -- stars, offered on an Arsenal card for what it's short. Smaller packs cost
 -- more a star (2.9 R$ per 1K down to 2.0).
+-- What a rewarded video ad pays (Bruno, 2026-12-24). A fixed amount: Roblox
+-- allows no random item, so never a crate.
+Catalog.AD_REWARD = "stars10k"
+Catalog.AD_STARS = 10000
+
 export type StarPack = { key: string, stars: number, price: number }
 Catalog.STAR_PACKS = table.freeze({
 	table.freeze({ key = "stars10k", stars = 10000, price = 29 }),

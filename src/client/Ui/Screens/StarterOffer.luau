@@ -12,6 +12,7 @@ local Catalog = require(Shared.Store.Catalog)
 local Art = require(script.Parent.Parent.Art)
 local Dossier = require(script.Parent.Parent.Dossier)
 local Kit = require(script.Parent.Parent.Kit)
+local LivePrices = require(script.Parent.Parent.LivePrices)
 local Theme = require(script.Parent.Parent.Theme)
 local UiAssets = require(script.Parent.Parent.UiAssets)
 
@@ -66,8 +67,8 @@ function StarterOffer.open(host: Instance, left: number?, buy: () -> ()): Handle
 	typed({ Text = "Yours for good. Once per player.", TextColor3 = C.sheet, TextSize = math.round(22 * k), AnchorPoint = Vector2.new(0.5, 0), Position = at(REF_W / 2, 258), Parent = w.body })
 
 	-- The prices: the regular one struck through, the offer's, the sticker.
-	local regular = Catalog.STARTER.regular
-	local price = (Catalog.product(Catalog.STARTER.product) :: Catalog.Product).price
+	local regular = LivePrices.starterRegular()
+	local price = LivePrices.of(Catalog.STARTER.product)
 	local off = math.floor((1 - price / regular) * 100 + 0.5)
 	local row = Kit.new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = at(REF_W / 2, 300), Size = sz(0, 90), AutomaticSize = Enum.AutomaticSize.X, Parent = w.body })
 	Kit.list(Enum.FillDirection.Horizontal, math.round(22 * k), Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = row

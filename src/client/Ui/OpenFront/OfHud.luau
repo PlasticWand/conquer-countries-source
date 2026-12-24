@@ -47,6 +47,7 @@ local MenuModel = require(ReplicatedStorage.Shared.MenuModel)
 local Dossier = require(script.Parent.Parent.Dossier)
 local HudStyle = require(script.Parent.Parent.HudStyle)
 local Kit = require(script.Parent.Parent.Kit)
+local LivePrices = require(script.Parent.Parent.LivePrices)
 local Theme = require(script.Parent.Parent.Theme)
 local UiAssets = require(script.Parent.Parent.UiAssets)
 
@@ -121,7 +122,7 @@ export type Actions = {
 	-- Conquest's Arsenal: call Reinforcements (the reinforce intent).
 	reinforce: (() -> ())?,
 	takeover: (() -> ())?, -- the Arsenal's Takeover
-	watchAd: (() -> ())?, -- the result card's FREE CRATE (a rewarded video ad)
+	watchAd: (() -> ())?, -- the result card's stars for a rewarded video ad
 }
 
 local BOARD_ROWS = 10
@@ -625,9 +626,11 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 	Kit.list(Enum.FillDirection.Horizontal, 10, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = takeoverRow
 	paperStencil({ Name = "Label", Text = "TAKE OVER", TextSize = 28, TextColor3 = C.sheet, LayoutOrder = 1, Parent = takeoverRow })
 	Kit.new("ImageLabel", { BackgroundTransparency = 1, Image = UiAssets.robux, Size = UDim2.fromOffset(28, 28), LayoutOrder = 2, Parent = takeoverRow })
-	local takeoverProduct = Catalog.product("takeover")
-	paperStencil({ Name = "Price", Text = tostring(if takeoverProduct then takeoverProduct.price else 25), TextSize = 28, TextColor3 = C.sheet, LayoutOrder = 3, Parent = takeoverRow })
+	self.takeoverPrice = paperStencil({ Name = "Price", Text = tostring(LivePrices.of("takeover")), TextSize = 28, TextColor3 = C.sheet, LayoutOrder = 3, Parent = takeoverRow })
 	Dossier.clicky(takeover, 1.03)
+	hold(LivePrices.Changed:Connect(function()
+		self.takeoverPrice.Text = tostring(LivePrices.of("takeover"))
+	end))
 	takeover.Activated:Connect(Dossier.click)
 	local takeoverT0 = os.clock()
 	hold(RunService.Heartbeat:Connect(function()
@@ -652,8 +655,7 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 	Kit.list(Enum.FillDirection.Horizontal, 10, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = respawnRow
 	paperStencil({ Name = "Label", Text = "START AGAIN", TextSize = 28, TextColor3 = C.sheet, LayoutOrder = 1, Parent = respawnRow })
 	self.respawnMark = Kit.new("ImageLabel", { BackgroundTransparency = 1, Image = UiAssets.robux, Size = UDim2.fromOffset(28, 28), LayoutOrder = 2, Parent = respawnRow })
-	local respawnProduct = Catalog.product("secondSpawn")
-	self.respawnPrice = paperStencil({ Name = "Price", Text = tostring(if respawnProduct then respawnProduct.price else 25), TextSize = 28, TextColor3 = C.sheet, LayoutOrder = 3, Parent = respawnRow })
+	self.respawnPrice = paperStencil({ Name = "Price", Text = tostring(LivePrices.of("secondSpawn")), TextSize = 28, TextColor3 = C.sheet, LayoutOrder = 3, Parent = respawnRow })
 	Dossier.clicky(respawn, 1.03)
 	respawn.Activated:Connect(Dossier.click)
 	respawn.Activated:Connect(function()
@@ -664,16 +666,17 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 	self.respawnPlate = respawn
 	self.goalPlate, self.unlockText = infoPlate("NextUnlock", "lock")
 	self.doublePlate, self.doubleText = infoPlate("DoubleStars", "star")
-	-- A free Cosmetic Crate for a rewarded video ad (2026-11-15), in 2x
-	-- Stars' place while Roblox has an ad for this player (setAdOffer).
-	self.adPlate, self.adText = infoPlate("AdCrate", "play", function()
+	-- Stars for a rewarded video ad (a crate until 2026-12-24: Roblox allows
+	-- no random reward), in 2x Stars' place while Roblox has an ad for this
+	-- player (setAdOffer). It says what to do and what it pays.
+	self.adPlate, self.adText = infoPlate("AdStars", "play", function()
 		self.adPlate.Visible = false
 		self:_layoutResult()
 		if actions.watchAd then
 			actions.watchAd()
 		end
 	end)
-	self.adText.Text = "FREE CRATE  ·  WATCH AD"
+	self.adText.Text = `WATCH AN AD: +{Kit.commas(Catalog.AD_STARS)} STARS`
 	-- The free crate waiting (Bruno, 2026-11-16: "Put the 'A free crate is
 	-- waiting' line on the result card"): in the next unlock's place; a
 	-- press opens the Locker, where it opens.
@@ -1145,12 +1148,8 @@ function OfHud._layoutResult(self: any)
 	else
 		self.winAgain.Position = UDim2.fromOffset(W / 2, 418)
 	end
-	-- (the free crate waiting outranks the ad's crate: two free crates side
-	-- by side would confuse; 2x Stars shows instead)
-	if self.cratePlate.Visible then
-		self.adPlate.Visible = false
-	end
-	-- (the ad's free crate takes 2x Stars' place while it's offered)
+	-- (the ad's stars take 2x Stars' place while they're offered, beside the
+	-- free crate too: hiding them there left 1,946 of 1,949 ads unseen)
 	self.doublePlate.Visible = self.doubleWanted == true and not self.adPlate.Visible and not self.takeoverPlate.Visible
 	-- (the free crate takes the next unlock's place while it waits)
 	if self.cratePlate.Visible then
@@ -1164,7 +1163,7 @@ function OfHud._layoutResult(self: any)
 end
 
 -- Whether Roblox has a rewarded ad for this player now (OpenFrontClient asks
--- AdService when the Stars arrive): the FREE CRATE plate shows in 2x Stars'
+-- AdService when the Stars arrive): the ad's plate shows in 2x Stars'
 -- place, never over the Takeover offer.
 function OfHud.setAdOffer(self: any, available: boolean)
 	self.adPlate.Visible = available and not self.takeoverPlate.Visible and self.win.Visible
@@ -1833,7 +1832,7 @@ function OfHud._checkDeath(self: any)
 		local view = if self.profileOf then self.profileOf() else nil
 		local credits = if view and view.boosts then view.boosts.secondSpawn or 0 else 0
 		self.respawnMark.Visible = credits <= 0
-		self.respawnPrice.Text = if credits > 0 then `· USE ({credits})` else tostring((Catalog.product("secondSpawn") :: any).price)
+		self.respawnPrice.Text = if credits > 0 then `· USE ({credits})` else tostring(LivePrices.of("secondSpawn"))
 	end
 	-- Both offered: side by side; one: centred and wide.
 	local both = plate.Visible and respawn.Visible
@@ -2222,7 +2221,7 @@ function OfHud.offerBoost(self: any, which: string, line: string)
 		stencil({ Text = `USE ({credits})`, TextSize = if phone then 20 else 24, TextColor3 = C.sheet, LayoutOrder = 1, ZIndex = 32, Parent = row })
 	else
 		Kit.new("ImageLabel", { BackgroundTransparency = 1, Image = UiAssets.robux, Size = UDim2.fromOffset(22, 22), LayoutOrder = 1, ZIndex = 32, Parent = row })
-		stencil({ Text = tostring(product.price), TextSize = if phone then 22 else 26, TextColor3 = C.sheet, LayoutOrder = 2, ZIndex = 32, Parent = row })
+		stencil({ Text = tostring(LivePrices.of(product.key)), TextSize = if phone then 22 else 26, TextColor3 = C.sheet, LayoutOrder = 2, ZIndex = 32, Parent = row })
 	end
 	Dossier.clicky(buy, 1.04)
 	buy.Activated:Connect(function()

@@ -18,6 +18,7 @@ local WaitingRoomModel = require(Shared.WaitingRoom)
 local CrateOpening = require(script.Parent.Crate.CrateOpening)
 local Dossier = require(script.Parent.Dossier)
 local Kit = require(script.Parent.Kit)
+local LivePrices = require(script.Parent.LivePrices)
 local Theme = require(script.Parent.Theme)
 local Credits = require(script.Parent.Screens.Credits)
 local HowToPlay = require(script.Parent.Screens.HowToPlay)
@@ -298,6 +299,14 @@ function MenuController.new(root: any, remotes: Instance, hooks: Hooks)
 		end
 	end
 	table.insert(self.connections, ProfileRemote.OnClientEvent:Connect(onView))
+	-- This player's own prices (Managed Pricing): a shop on screen redraws
+	-- when they arrive.
+	LivePrices.start()
+	table.insert(self.connections, LivePrices.Changed:Connect(function()
+		if self.shop and self.modal and self.view then
+			self:_shop(self.shop)
+		end
+	end))
 	-- The first push may come before this listener: ask for it, until the
 	-- profile has loaded.
 	task.spawn(function()
@@ -329,6 +338,10 @@ function MenuController.new(root: any, remotes: Instance, hooks: Hooks)
 		if type(grant) == "table" and grant.product == "gift" then
 			local from = if type(grant.from) == "string" then grant.from else "A friend"
 			self:notice(if grant.gift == "giftPass" and #(grant.items or {}) == 0 then `{from} gave you the Campaign Pass!` else `{from} sent you a gift!`, "menu.purchase")
+		end
+		-- Stars alone: a star pack, an ad, or a crate paid out in stars.
+		if type(grant) == "table" and (tonumber(grant.stars) or 0) > 0 and #(grant.items or {}) == 0 and grant.product ~= "gift" then
+			self:notice(`+{Kit.commas(grant.stars)} stars!`, "menu.stars")
 		end
 		if type(grant) == "table" and type(grant.items) == "table" and grant.items[1] then
 			if self.sound then
@@ -413,7 +426,7 @@ function MenuController.openGeneral(self: any)
 	self.openModal(function()
 		return GeneralOffer.open(self.root.modal, view ~= nil and view.general == true, function()
 			self:_funnel({ op = "shopPrompted", product = "general" })
-		end) :: any
+		end, view) :: any
 	end)
 end
 
@@ -536,7 +549,7 @@ function MenuController.openUnlock(self: any, weaponId: string)
 end
 
 -- The Shop on shelf `tab` (Screens/Shop). Asks Roblox whether a rewarded ad
--- is ready for the Crates shelf's free crate, and redraws when it is.
+-- is ready for the Crates shelf's stars, and redraws when it is.
 function MenuController.openShop(self: any, tab: string?)
 	self:_shop("shop:" .. (tab or "featured"))
 	self:_funnel({ op = "shopOpened", where = "shop" })

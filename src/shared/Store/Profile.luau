@@ -181,13 +181,11 @@ function Profile.receiveGift(p: Record, product: string, roll: () -> number, now
 		end
 	end
 	for _ = 1, crates do
-		local item = Profile.openCrate(p, roll)
+		local item, stars = Profile.paidCrate(p, roll)
 		if item then
 			table.insert(grant.items, item.id)
-		else
-			p.stars += Profile.DUPLICATE_STARS
-			grant.stars += Profile.DUPLICATE_STARS
 		end
+		grant.stars += stars
 	end
 	return grant
 end
@@ -287,6 +285,58 @@ function Profile.openCrate(p: Record, roll: () -> number): Catalog.Cosmetic?
 	return item
 end
 
+-- What the next crate can give this player, exactly as openCrate rolls it:
+-- every item left, by rarity, with each one's chance. Roblox's rule for paid
+-- random items: every outcome and its numeric odds before the purchase,
+-- updated for what the player owns. A complete rarity's share is spread over
+-- everything left. `total` is 0 when there is nothing left to give.
+export type OddsGroup = { rarity: string, percent: number, each: number, names: { string } }
+function Profile.crateOdds(owned: { [string]: any }): { total: number, groups: { OddsGroup } }
+	local names: { [string]: { string } } = {}
+	local total = 0
+	for _, c in Catalog.cosmetics() do
+		if Catalog.crateable(c) and not owned[c.id] then
+			names[c.rarity] = names[c.rarity] or {}
+			table.insert(names[c.rarity], c.name)
+			total += 1
+		end
+	end
+	local spread = 0
+	for _, odds in Profile.CRATE_ODDS do
+		if names[odds.rarity] == nil then
+			spread += odds.percent
+		end
+	end
+	local groups: { OddsGroup } = {}
+	for _, odds in Profile.CRATE_ODDS do
+		local list = names[odds.rarity]
+		if list then
+			table.sort(list)
+			local each = odds.percent / #list + spread / total
+			table.insert(groups, { rarity = odds.rarity, percent = each * #list, each = each, names = list })
+		end
+	end
+	return { total = total, groups = groups }
+end
+
+-- A crate that was paid for (Robux, stars that Robux can buy, a gift, the
+-- premium pass or the subscription). Roblox bars some players from paid
+-- random items (PolicyService's ArePaidRandomItemsRestricted; the server sets
+-- `p.noRandom`, and also while it doesn't know): they get the crate's price
+-- in stars instead, which is fixed. Returns the item, and any stars paid.
+function Profile.paidCrate(p: Record, roll: () -> number): (Catalog.Cosmetic?, number)
+	if (p :: any).noRandom then
+		p.stars += Profile.CRATE_STARS
+		return nil, Profile.CRATE_STARS
+	end
+	local item = Profile.openCrate(p, roll)
+	if item then
+		return item, 0
+	end
+	p.stars += Profile.DUPLICATE_STARS
+	return nil, Profile.DUPLICATE_STARS
+end
+
 -- The free crate (Bruno, 2026-11-16): once per player, kept until opened,
 -- from the end of their first match (the tutorial counts), so it never
 -- interrupts the tutorial. Normal crate odds; the first bought crate's
@@ -315,6 +365,9 @@ end
 
 -- A crate for stars.
 function Profile.crateWithStars(p: Record, roll: () -> number): (Catalog.Cosmetic?, string?)
+	if (p :: any).noRandom then
+		return nil, "restricted"
+	end
 	if p.stars < Profile.CRATE_STARS then
 		return nil, "stars"
 	end
@@ -361,13 +414,11 @@ function Profile.grant(p: Record, productKey: string, purchaseId: string, roll: 
 	end
 	local grant: Grant = { kind = productKey, items = {}, stars = 0 }
 	local function crate()
-		local item = Profile.openCrate(p, roll)
+		local item, stars = Profile.paidCrate(p, roll)
 		if item then
 			table.insert(grant.items, item.id)
-		else
-			p.stars += Profile.DUPLICATE_STARS
-			grant.stars += Profile.DUPLICATE_STARS
 		end
+		grant.stars += stars
 	end
 	if productKey == Catalog.STARTER.product then
 		-- The starter pack: each item, or stars for one already owned.
@@ -546,6 +597,7 @@ export type View = {
 	boosts: { [string]: number }, -- in-match boost credits
 	starBoostLeft: number, -- seconds of double-star play left
 	pass: { [string]: any }?, -- the Campaign Pass (passView)
+	noRandom: boolean?, -- Roblox bars this player from paid random items
 }
 
 local function tipList(p: Record): { string }
@@ -591,6 +643,7 @@ function Profile.view(p: Record, saved: boolean, doubleStars: boolean, general: 
 		boosts = table.clone(p.boosts),
 		starBoostLeft = p.starBoostLeft,
 		pass = Profile.passView(p, now or os.time()),
+		noRandom = if (p :: any).noRandom then true else nil,
 	}
 end
 
@@ -1031,6 +1084,15 @@ function Profile.passClaim(p: Record, track: string, tier: number, roll: () -> n
 		end
 	end
 	for _ = 1, reward.crates or 0 do
+		-- (the free track's crates are earned by playing, not paid)
+		if track == "premium" then
+			local item, stars = Profile.paidCrate(p, roll)
+			if item then
+				table.insert(grant.items, item.id)
+			end
+			grant.stars += stars
+			continue
+		end
 		local item = Profile.openCrate(p, roll)
 		if item then
 			table.insert(grant.items, item.id)

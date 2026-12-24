@@ -26,6 +26,7 @@ local Art = require(script.Parent.Parent.Art)
 local DarkWindow = require(script.Parent.Parent.DarkWindow)
 local Dossier = require(script.Parent.Parent.Dossier)
 local Kit = require(script.Parent.Parent.Kit)
+local LivePrices = require(script.Parent.Parent.LivePrices)
 local Theme = require(script.Parent.Parent.Theme)
 local UiAssets = require(script.Parent.Parent.UiAssets)
 
@@ -227,7 +228,7 @@ local function topUpRow(w: Dossier.Window, ctx: Ctx, parent: Instance, cx: numbe
 	Kit.glyph("star", { ImageColor3 = C.inkBlack, Size = UDim2.fromOffset(math.round(size * 0.6), math.round(size * 0.6)), LayoutOrder = 1, Parent = r })
 	stencil({ Text = `GET {pack.stars // 1000}K STARS ·`, TextSize = size, LayoutOrder = 2, Parent = r })
 	robuxMark(r, math.round(size * 0.62), 3)
-	stencil({ Text = Kit.commas(pack.price), TextSize = size, LayoutOrder = 4, Parent = r })
+	stencil({ Text = Kit.commas(LivePrices.of(pack.key)), TextSize = size, LayoutOrder = 4, Parent = r })
 	b.Activated:Connect(function()
 		ctx.prompt(pack.key)
 	end)
@@ -348,10 +349,10 @@ local function arsenalPhone(host: Instance, ctx: Ctx): Kit.Modal
 			local dealKey = if wpn == deal then Catalog.dealProduct(wpn) else nil
 			local dealProduct = if dealKey then Catalog.product(dealKey) else nil
 			-- (Conquest General: Roblox's subscription prompt, its monthly price.)
-			local product: { key: string, price: number }? = if wpn.subscription then { key = "general", price = Catalog.SUBSCRIPTION.robux } elseif dealProduct then dealProduct elseif key then Catalog.product(key) else nil
+			local product: { key: string, price: number }? = if wpn.subscription then { key = "general", price = LivePrices.of("general") } elseif dealProduct then dealProduct elseif key then Catalog.product(key) else nil
 			local regular = if dealProduct and key then Catalog.product(key) else nil
 			if product then
-				local buy = pricePlate(w, card, cx, plateY, cardW - 40, plateH, product.price, if pack then 24 else 26, if regular then regular.price else nil)
+				local buy = pricePlate(w, card, cx, plateY, cardW - 40, plateH, LivePrices.of(product.key), if pack then 24 else 26, if regular then LivePrices.of(regular.key) else nil)
 				buy.Activated:Connect(function()
 					ctx.prompt(product.key)
 				end)
@@ -484,10 +485,10 @@ function Shops.arsenal(host: Instance, ctx: Ctx): Kit.Modal
 			local dealKey = if wpn == deal then Catalog.dealProduct(wpn) else nil
 			local dealProduct = if dealKey then Catalog.product(dealKey) else nil
 			-- (Conquest General: Roblox's subscription prompt, its monthly price.)
-			local product: { key: string, price: number }? = if wpn.subscription then { key = "general", price = Catalog.SUBSCRIPTION.robux } elseif dealProduct then dealProduct elseif key then Catalog.product(key) else nil
+			local product: { key: string, price: number }? = if wpn.subscription then { key = "general", price = LivePrices.of("general") } elseif dealProduct then dealProduct elseif key then Catalog.product(key) else nil
 			local regular = if dealProduct and key then Catalog.product(key) else nil
 			if product then
-				local buy = tapePlate(w, pricePlate(w, card, 215, plateY, 370, plateH, product.price, if pack then 30 else 34, if regular then regular.price else nil))
+				local buy = tapePlate(w, pricePlate(w, card, 215, plateY, 370, plateH, LivePrices.of(product.key), if pack then 30 else 34, if regular then LivePrices.of(regular.key) else nil))
 				buy.Activated:Connect(function()
 					ctx.prompt(product.key)
 				end)
@@ -569,7 +570,7 @@ function Shops.unlock(host: Instance, ctx: Ctx, weaponId: string): Kit.Modal?
 	local regular = if dealProduct and key then Catalog.product(key) else nil
 	if product then
 		local p = product :: Catalog.Product
-		local buy = pricePlate(w, w.body, 260, 560, 456, 76, p.price, 30, if regular then regular.price else nil)
+		local buy = pricePlate(w, w.body, 260, 560, 456, 76, LivePrices.of(p.key), 30, if regular then LivePrices.of(regular.key) else nil)
 		buy.Activated:Connect(function()
 			ctx.prompt(p.key)
 		end)
@@ -682,23 +683,25 @@ end
 -- The Locker's way to more crates (2026-11-23): the crates are sold in the
 -- Shop now, on one ladder; this plate opens it there.
 local function getCratesPlate(w: Dossier.Window, ctx: Ctx, parent: Instance, cx: number, cy: number, ww: number, hh: number, cap: number, primary: boolean)
+	-- (a player Roblox bars from paid random items is sent to the flags)
+	local barred = ctx.view.noRandom == true
 	local open = function()
 		if ctx.openShop then
-			ctx.openShop("crates")
+			ctx.openShop(if barred then "flags" else "crates")
 		end
 	end
 	if primary then
 		local p = Dossier.plate(parent, "", { Name = "GetCrates", AnchorPoint = Vector2.new(0.5, 0.5), Position = w.at(cx, cy), Size = w.sz(ww, hh), Parent = parent }, 0)
 		local r = row(p, math.round(12 * w.k))
 		local size = capSize(w, cap)
-		Kit.glyph("chest", { ImageColor3 = C.inkBlack, Size = UDim2.fromOffset(math.round(size * 0.75), math.round(size * 0.75)), LayoutOrder = 1, Parent = r })
-		stencil({ Text = "GET CRATES", TextSize = size, LayoutOrder = 2, Parent = r })
+		Kit.glyph(if barred then "flag" else "chest", { ImageColor3 = C.inkBlack, Size = UDim2.fromOffset(math.round(size * 0.75), math.round(size * 0.75)), LayoutOrder = 1, Parent = r })
+		stencil({ Text = if barred then "GET FLAGS" else "GET CRATES", TextSize = size, LayoutOrder = 2, Parent = r })
 		Dossier.clicky(p, 1.04)
 		p.Activated:Connect(open)
 	else
 		local b, r = manilaButton(w, parent, cx, cy, ww, hh)
 		b.Name = "GetCrates"
-		stencil({ Text = "MORE CRATES IN THE SHOP", TextSize = capSize(w, cap), LayoutOrder = 1, Parent = r })
+		stencil({ Text = if barred then "FLAGS IN THE SHOP" else "MORE CRATES IN THE SHOP", TextSize = capSize(w, cap), LayoutOrder = 1, Parent = r })
 		b.Activated:Connect(open)
 	end
 end
@@ -726,20 +729,20 @@ local function lockerCratePhone(w: Dossier.Window, ctx: Ctx, memo: { [string]: a
 	local crate = cardArt("ImageLabel", "folder_portrait", { Name = "Crate", Position = at(14, 0), Size = sz(cw, w.height - 6), Parent = w.body })
 	supplyCrate(w, crate, at(cw / 2, 64), 130, memo)
 	stencil({ Text = "COSMETIC CRATE", TextSize = 44, AnchorPoint = Vector2.new(0.5, 0.5), Position = at(cw / 2, 136), Parent = crate })
-	for i, o in Profile.CRATE_ODDS do
+	for i, o in Profile.crateOdds(owned(view)).groups do
 		local y = 168 + (i - 1) * 24
 		local sw = Kit.new("Frame", { BackgroundColor3 = RARITY_SWATCH[o.rarity], BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = at(34, y), Size = sz(16, 16), Parent = crate })
 		Kit.corner(3).Parent = sw
 		Kit.stroke(C.inkBlack, 1, 0.5).Parent = sw
 		stencil({ Text = Catalog.RARITY_NAME[o.rarity], FontFace = F.typewriter, TextSize = 20, AnchorPoint = Vector2.new(0, 0.5), Position = at(52, y), Parent = crate })
-		stencil({ Text = `{o.percent}%`, FontFace = F.typewriter, TextSize = 20, AnchorPoint = Vector2.new(1, 0.5), Position = at(cw - 26, y), Parent = crate })
+		stencil({ Text = `{math.floor(o.percent * 100 + 0.5) / 100}%`, FontFace = F.typewriter, TextSize = 20, AnchorPoint = Vector2.new(1, 0.5), Position = at(cw - 26, y), Parent = crate })
 	end
 	if view.freeCrate then
 		typed({ Text = "One crate on us", TextColor3 = C.inkBlack, TextSize = 17, AnchorPoint = Vector2.new(0.5, 0.5), Position = at(cw / 2, 266), Parent = crate })
 		freeCratePlate(w, ctx, crate, cw / 2, 306, cw - 36, 54, 24)
 		getCratesPlate(w, ctx, crate, cw / 2, 368, cw - 36, 46, 15, false)
 	else
-		typed({ Text = "3 for 119 · 5 for 179 · or stars", TextColor3 = C.inkBlack, TextSize = 17, AnchorPoint = Vector2.new(0.5, 0.5), Position = at(cw / 2, 266), Parent = crate })
+		typed({ Text = if view.noRandom then "Pick the exact flag you want" else `3 for {LivePrices.of("crate3")} · 5 for {LivePrices.of("crate5")} · or stars`, TextColor3 = C.inkBlack, TextSize = 17, AnchorPoint = Vector2.new(0.5, 0.5), Position = at(cw / 2, 266), Parent = crate })
 		getCratesPlate(w, ctx, crate, cw / 2, 306, cw - 36, 54, 24, true)
 	end
 end
@@ -799,13 +802,13 @@ function Shops.locker(host: Instance, ctx: Ctx): Kit.Modal
 			Size = sz(380, 54),
 			Parent = crate,
 		})
-		for i, o in Profile.CRATE_ODDS do
+		for i, o in Profile.crateOdds(owned(view)).groups do
 			local y = 585 + (i - 1) * 37
 			local sw = Kit.new("Frame", { BackgroundColor3 = RARITY_SWATCH[o.rarity], BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = c(89, y), Size = sz(22, 22), Parent = crate })
 			Kit.corner(3).Parent = sw
 			Kit.stroke(C.inkBlack, 1, 0.5).Parent = sw
 			stencil({ Text = Catalog.RARITY_NAME[o.rarity], FontFace = F.typewriter, TextSize = math.round(26 * w.k), AnchorPoint = Vector2.new(0, 0.5), Position = c(115, y), Parent = crate })
-			stencil({ Text = `{o.percent}%`, FontFace = F.typewriter, TextSize = math.round(26 * w.k), AnchorPoint = Vector2.new(1, 0.5), Position = c(447, y), Parent = crate })
+			stencil({ Text = `{math.floor(o.percent * 100 + 0.5) / 100}%`, FontFace = F.typewriter, TextSize = math.round(26 * w.k), AnchorPoint = Vector2.new(1, 0.5), Position = c(447, y), Parent = crate })
 		end
 		if view.freeCrate then
 			freeCratePlate(w, ctx, crate, 261 - 30, 767 - 212, 393, 75, 30)
@@ -813,7 +816,7 @@ function Shops.locker(host: Instance, ctx: Ctx): Kit.Modal
 			typed({ Text = "One crate on us: open it free", TextColor3 = C.inkBlack, TextSize = math.round(21 * w.k), AnchorPoint = Vector2.new(0.5, 0.5), Position = c(261, 970), Parent = crate })
 		else
 			getCratesPlate(w, ctx, crate, 261 - 30, 767 - 212, 393, 75, 30, true)
-			typed({ Text = "3 for 119 · 5 for 179 · or 2,500 stars", TextColor3 = C.inkBlack, TextSize = math.round(21 * w.k), AnchorPoint = Vector2.new(0.5, 0.5), Position = c(261, 832), Parent = crate })
+			typed({ Text = if view.noRandom then "Pick the exact flag you want" else `3 for {LivePrices.of("crate3")} · 5 for {LivePrices.of("crate5")} · or 2,500 stars`, TextColor3 = C.inkBlack, TextSize = math.round(21 * w.k), AnchorPoint = Vector2.new(0.5, 0.5), Position = c(261, 832), Parent = crate })
 		end
 	end
 
@@ -1055,7 +1058,7 @@ local function flagShopPhone(host: Instance, ctx: Ctx): Kit.Modal
 		stencil({ Text = string.upper(Catalog.RARITY_NAME[item.rarity]), TextSize = 26, TextColor3 = RARITY_INK[item.rarity], AnchorPoint = Vector2.new(0.5, 0.5), Position = at(tileW / 2, picH + 62), Parent = face })
 		local has = mine[id]
 		local product = Catalog.product(Catalog.flagProduct(item.rarity)) :: Catalog.Product
-		local plate = pricePlate(w, face, tileW / 2, tileH - 30, tileW - 28, 46, if has then nil else product.price, 20)
+		local plate = pricePlate(w, face, tileW / 2, tileH - 30, tileW - 28, 46, if has then nil else LivePrices.of(product.key), 20)
 		local function buy()
 			if has then
 				return
@@ -1228,7 +1231,7 @@ function Shops.flagShop(host: Instance, ctx: Ctx): Kit.Modal
 		stencil({ Text = string.upper(Catalog.RARITY_NAME[item.rarity]), TextSize = capSize(w, 13), TextColor3 = RARITY_INK[item.rarity], AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, math.round((nameY + 29) * w.k)), Parent = face })
 		local has = mine[id]
 		local product = Catalog.product(Catalog.flagProduct(item.rarity)) :: Catalog.Product
-		local plate = pricePlate(w, face, 139, nameY + plateDy, 224, plateH, if has then nil else product.price, 20)
+		local plate = pricePlate(w, face, 139, nameY + plateDy, 224, plateH, if has then nil else LivePrices.of(product.key), 20)
 		local function buy()
 			if has then
 				return

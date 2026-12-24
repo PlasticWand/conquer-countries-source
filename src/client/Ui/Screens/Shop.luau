@@ -30,6 +30,8 @@ local Theme = require(script.Parent.Parent.Theme)
 local UiAssets = require(script.Parent.Parent.UiAssets)
 local Shops = require(script.Parent.Shops)
 local GiftPicker = require(script.Parent.GiftPicker)
+local OddsSheet = require(script.Parent.OddsSheet)
+local LivePrices = require(script.Parent.Parent.LivePrices)
 local DarkWindow = require(script.Parent.Parent.DarkWindow)
 
 local C = Theme.color
@@ -121,8 +123,8 @@ end
 
 -- How many crates for what, and what a crate comes to in each (Robux).
 local function eachOf(key: string, n: number): (number, number)
-	local p = (Catalog.product(key) :: Catalog.Product).price
-	local single = (Catalog.product("crate1") :: Catalog.Product).price
+	local p = LivePrices.of(key)
+	local single = LivePrices.of("crate1")
 	local each = p / n
 	return math.round(each), math.round((1 - each / single) * 100)
 end
@@ -355,7 +357,7 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 			end
 		end
 		if wpn.subscription then
-			return { kind = "robux", amount = Catalog.SUBSCRIPTION.robux }, function()
+			return { kind = "robux", amount = LivePrices.of("general") }, function()
 				ctx.openGeneral()
 			end
 		end
@@ -368,7 +370,7 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 			return { kind = "owned", text = "SOON" }, nil
 		end
 		local buyKey = product.key
-		return { kind = "robux", amount = product.price, was = if dealProduct and regular then regular.price else nil }, function()
+		return { kind = "robux", amount = LivePrices.of(product.key), was = if dealProduct and regular then LivePrices.of(regular.key) else nil }, function()
 			ctx.prompt(buyKey)
 		end
 	end
@@ -480,7 +482,7 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 				-- (Affordable with stars: the Robux price sits beside it anyway.)
 				local key = wpn.product
 				local p = if key then Catalog.product(key) else nil
-				robuxPrice = if p then { kind = "robux", amount = p.price } else robuxPrice
+				robuxPrice = if p then { kind = "robux", amount = LivePrices.of(p.key) } else robuxPrice
 				robuxBuy = if p then function()
 					ctx.prompt(p.key)
 				end else nil
@@ -511,7 +513,7 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 		-- On a phone the odds box goes under the offers, as a wide strip, so
 		-- the offers get the whole width (placed once their height is known).
 		local boxW = if phone then innerW else math.round(innerW * 0.26)
-		local boxH = if phone then 196 else 400
+		local boxH = if phone then 196 else 436
 		local boxHost = Kit.new("Frame", { Name = "Crate", BackgroundTransparency = 1, Position = at(0, 4), Size = sz(boxW, boxH), Parent = s })
 		local box = DarkWindow.tile(boxHost, TONES.crate[1], TONES.crate[2], nil, k)
 		if phone then
@@ -525,29 +527,47 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 		end
 		-- The odds: under the name on desktop, a column at the right on a phone.
 		local oddsX, oddsY, oddsGap = if phone then boxW - 260 else 32, if phone then 46 else 284, if phone then 34 else 26
-		for i, o in Profile.CRATE_ODDS do
+		-- (this player's real odds: a complete rarity's share is spread out)
+		local shown = Profile.crateOdds(mine).groups
+		for i, o in shown do
 			local y = oddsY + (i - 1) * oddsGap
 			local sw = Kit.new("Frame", { BackgroundColor3 = P.RARITY_SWATCH[o.rarity], BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = at(oddsX, y), Size = sz(16, 16), Parent = box })
 			Kit.corner(3).Parent = sw
 			Kit.stroke(C.inkBlack, 1, 0.5).Parent = sw
 			outline(stencil({ Text = Catalog.RARITY_NAME[o.rarity], FontFace = F.typewriter, TextSize = ts(if phone then 24 else 20), TextColor3 = WHITE, AnchorPoint = Vector2.new(0, 0.5), Position = at(oddsX + 18, y), Parent = box }))
-			outline(stencil({ Text = `{o.percent}%`, FontFace = F.typewriter, TextSize = ts(if phone then 24 else 20), TextColor3 = WHITE, AnchorPoint = Vector2.new(1, 0.5), Position = at(boxW - 24, y), Parent = box }))
+			outline(stencil({ Text = `{math.floor(o.percent * 100 + 0.5) / 100}%`, FontFace = F.typewriter, TextSize = ts(if phone then 24 else 20), TextColor3 = WHITE, AnchorPoint = Vector2.new(1, 0.5), Position = at(boxW - 24, y), Parent = box }))
+		end
+
+		do
+			local bw, bh = if phone then 250 else boxW - 48, if phone then 40 else 38
+			local see, sr = P.manilaButton(w, box, if phone then 186 + bw / 2 else boxW / 2, if phone then 160 else boxH - 26, bw, bh)
+			see.Name = "SeeAllOdds"
+			stencil({ Text = OddsSheet.BUTTON, TextSize = ts(24), LayoutOrder = 1, Parent = sr })
+			see.Activated:Connect(function()
+				Dossier.click()
+				OddsSheet.open(w.window, view.owned, k)
+			end)
 		end
 
 		-- Two rows (Bruno, 2026-11-23: "the panels seem very cramped"): the
 		-- packs big on top, the single crates (free, stars, the first one)
 		-- smaller under them. Every panel is one button.
-		type Offer = { title: string, line: string, art: string, badge: string?, ribbon: string?, ribbonColor: Color3?, price: { [string]: any }, onBuy: (() -> ())?, big: boolean?, gift: string?, tone: string? }
+		type Offer = { title: string, line: string, art: string, badge: string?, ribbon: string?, ribbonColor: Color3?, price: { [string]: any }, onBuy: (() -> ())?, big: boolean?, gift: string?, tone: string?, glyph: string? }
+		-- Roblox bars some players from paid random items: no crates for sale.
+		local barred = view.noRandom == true
 		local each3, save3 = eachOf("crate3", 3)
 		local each5, save5 = eachOf("crate5", 5)
 		local packs: { Offer } = {
-			{ title = "3 CRATES", line = `{each3} R$ each · save {save3}%`, art = "crate_pile3", badge = "x3", ribbon = "MOST CHOSEN", price = { kind = "robux", amount = (Catalog.product("crate3") :: Catalog.Product).price }, onBuy = function()
+			{ title = "3 CRATES", line = `{each3} R$ each · save {save3}%`, art = "crate_pile3", badge = "x3", ribbon = "MOST CHOSEN", price = { kind = "robux", amount = LivePrices.of("crate3") }, onBuy = function()
 				ctx.prompt("crate3")
 			end, big = true, gift = "giftCrate3", tone = "crate" },
-			{ title = "5 CRATES", line = `{each5} R$ each · save {save5}%`, art = "crate_pile5", badge = "x5", ribbon = "BEST VALUE", price = { kind = "robux", amount = (Catalog.product("crate5") :: Catalog.Product).price }, onBuy = function()
+			{ title = "5 CRATES", line = `{each5} R$ each · save {save5}%`, art = "crate_pile5", badge = "x5", ribbon = "BEST VALUE", price = { kind = "robux", amount = LivePrices.of("crate5") }, onBuy = function()
 				ctx.prompt("crate5")
 			end, gift = "giftCrate5", tone = "legendary" },
 		}
+		if barred then
+			packs = {}
+		end
 		local singles: { Offer } = {}
 		if view.freeCrate then
 			table.insert(singles, { title = "FREE CRATE", line = "One crate on us", art = "crate_ad", badge = "gift", ribbon = "FREE", ribbonColor = P.GREEN, price = { kind = "free", text = "OPEN" }, onBuy = function()
@@ -556,21 +576,24 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 					ctx.crate(res.item)
 				end
 			end })
-		elseif ctx.adReady then
-			table.insert(singles, { title = "FREE CRATE", line = "Watch a short ad", art = "crate_ad", badge = "play", ribbon = "FREE", ribbonColor = P.GREEN, price = { kind = "free", text = "WATCH AD", glyph = "play" }, onBuy = function()
-				ctx.request({ op = "adCrate" })
+		end
+		if ctx.adReady then
+			table.insert(singles, { title = `{Kit.commas(Catalog.AD_STARS)} STARS`, line = "Watch an ad to earn them", art = "", glyph = "star", ribbon = "FREE", ribbonColor = P.GREEN, tone = "stars", price = { kind = "free", text = "WATCH AD", glyph = "play" }, onBuy = function()
+				ctx.request({ op = "adReward" })
 			end })
 		end
 		local canStars = (view.stars or 0) >= Profile.CRATE_STARS
-		table.insert(singles, { title = "1 CRATE", line = if canStars then `About {Shop.matchesFor(Profile.CRATE_STARS)} matches of stars` else `{Kit.commas(Profile.CRATE_STARS - (view.stars or 0))} more stars`, art = "crate_stars", badge = "star", price = { kind = "stars", amount = Profile.CRATE_STARS, ok = canStars, short = true }, onBuy = if canStars then function()
+		if not barred then
+			table.insert(singles, { title = "1 CRATE", line = if canStars then `About {Shop.matchesFor(Profile.CRATE_STARS)} matches of stars` else `{Kit.commas(Profile.CRATE_STARS - (view.stars or 0))} more stars`, art = "crate_stars", badge = "star", price = { kind = "stars", amount = Profile.CRATE_STARS, ok = canStars, short = true }, onBuy = if canStars then function()
 			local r = ctx.request({ op = "crate" })
 			if r and r.ok and r.item then
 				ctx.crate(r.item)
 			end
-		end else nil })
-		if view.crateKey == "crateFirst" then
-			local regular = (Catalog.product("crate1") :: Catalog.Product).price
-			table.insert(singles, { title = "FIRST CRATE", line = "Your first one, once", art = "crate_wood", ribbon = "FIRST ONE", price = { kind = "robux", amount = view.cratePrice or 15, was = regular }, onBuy = function()
+			end else nil })
+		end
+		if view.crateKey == "crateFirst" and not barred then
+			local regular = LivePrices.of("crate1")
+			table.insert(singles, { title = "FIRST CRATE", line = "Your first one, once", art = "crate_wood", ribbon = "FIRST ONE", price = { kind = "robux", amount = LivePrices.of("crateFirst"), was = regular }, onBuy = function()
 				ctx.prompt("crateFirst")
 			end })
 		end
@@ -587,7 +610,9 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 			local big = ph > 180
 			local pic = math.min(ph - (if big then 40 else 24), math.round(pw * 0.4))
 			local holder = Kit.new("Frame", { Name = "Picture", BackgroundTransparency = 1, Position = at(10, math.round((ph - pic) / 2) + (if big then 6 else 0)), Size = sz(pic, pic), Parent = face })
-			if Dossier.art(o.art, { Size = UDim2.fromScale(1, 1), Parent = holder }) == nil then
+			if o.glyph then
+				Kit.glyph(o.glyph, { ImageColor3 = DarkWindow.GOLD, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.82, 0.82), Parent = holder })
+			elseif Dossier.art(o.art, { Size = UDim2.fromScale(1, 1), Parent = holder }) == nil then
 				-- (Until the drawn art is in: the crate with a badge.)
 				Dossier.art("crate_wood", { Size = UDim2.fromScale(1, 1), Parent = holder })
 				if o.badge then
@@ -651,6 +676,20 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 		local pw2 = (lw - GAP) / 2
 		for i, o in packs do
 			panel(o, lx + (i - 1) * (pw2 + GAP), top, pw2, bigH)
+		end
+		if barred then
+			-- In the packs' place: why, and what to get instead.
+			bigH = 128
+			local note = Kit.new("Frame", { Name = "NoCrates", BackgroundTransparency = 1, Position = at(lx, top), Size = sz(lw, bigH), Parent = s })
+			local face = DarkWindow.tile(note, TONES.navy[1], TONES.navy[2], nil, k)
+			outline(stencil({ Text = "CRATES AREN'T SOLD WHERE YOU PLAY", TextSize = ts(30), TextColor3 = WHITE, Position = at(20, 14), Parent = face }))
+			Kit.new("TextLabel", { BackgroundTransparency = 1, Text = "Pick the exact flag you want instead.", FontFace = F.bodyBold, TextSize = ts(20), TextColor3 = WHITE, TextXAlignment = Enum.TextXAlignment.Left, Position = at(20, 54), Size = sz(lw - 40, 26), Parent = face })
+			local go, gr = P.manilaButton(w, face, 150, 100, 260, 40)
+			stencil({ Text = "SEE FLAGS", TextSize = ts(26), LayoutOrder = 1, Parent = gr })
+			go.Activated:Connect(function()
+				Dossier.click()
+				memo.switchTo("flags")
+			end)
 		end
 		local y2 = top + bigH + GAP + 6
 		local n = #singles
@@ -719,7 +758,7 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 					ctx.prompt(product.key)
 				end
 			end
-			plate(face, tw / 2, th - 28, tw - 20, 42, if owned then { kind = "owned" } else { kind = "robux", amount = product.price }, if owned then nil else buy)
+			plate(face, tw / 2, th - 28, tw - 20, 42, if owned then { kind = "owned" } else { kind = "robux", amount = LivePrices.of(product.key) }, if owned then nil else buy)
 			cell.Activated:Connect(buy)
 			Dossier.liftTile(cell, face, shade, 6)
 		end
@@ -806,8 +845,8 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 			stencil({ Text = "STARTER PACK", TextSize = ts(56), TextColor3 = BROWN, ZIndex = 3, Position = at(ix, 46), Parent = hero })
 			Kit.new("TextLabel", { BackgroundTransparency = 1, ZIndex = 3, Text = "Two big bombs for good, and every match pays double stars.", FontFace = F.bodyBold, TextSize = ts(20), TextColor3 = BROWN, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Position = at(ix, 112), Size = sz(iw, 52), Parent = hero })
 			local product = Catalog.product(Catalog.STARTER.product) :: Catalog.Product
-			stencil({ Text = `SEPARATELY <s>{Catalog.STARTER.regular}</s>`, RichText = true, TextSize = ts(22), TextColor3 = BROWN, ZIndex = 3, Position = at(ix, 170), Parent = hero })
-			plate(hero, ix + iw / 2, heroH - 50, iw, 60, { kind = "robux", amount = product.price }, ctx.openStarter)
+			stencil({ Text = `SEPARATELY <s>{LivePrices.starterRegular()}</s>`, RichText = true, TextSize = ts(22), TextColor3 = BROWN, ZIndex = 3, Position = at(ix, 170), Parent = hero })
+			plate(hero, ix + iw / 2, heroH - 50, iw, 60, { kind = "robux", amount = LivePrices.of(product.key) }, ctx.openStarter)
 			hero.Activated:Connect(ctx.openStarter)
 		elseif deal then
 			-- No starter pack: today's deal is the hero.
@@ -830,9 +869,9 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 			end })
 		end
 		if Catalog.SUBSCRIPTION.id ~= "" and view.general ~= true then
-			table.insert(offers, { name = "Conquest General", does = "A crate a day, +50% stars, the month's skin", picture = function(f)
+			table.insert(offers, { name = "Conquest General", does = if view.noRandom then `{Kit.commas(Profile.CRATE_STARS)} stars a day, +50% stars, the month's skin` else "A crate a day, +50% stars, the month's skin", picture = function(f)
 				return Art.card("w_general", { Position = UDim2.fromOffset(3, 3), Size = UDim2.new(1, -6, 1, -6), Parent = f })
-			end, price = { kind = "robux", amount = Catalog.SUBSCRIPTION.robux }, onBuy = ctx.openGeneral, onOpen = ctx.openGeneral })
+			end, price = { kind = "robux", amount = LivePrices.of("general") }, onBuy = ctx.openGeneral, onOpen = ctx.openGeneral })
 		end
 		local flagOffers = FlagShop.offers(os.time())
 		if flagOffers.event and flagOffers.event.flags[1] then
@@ -845,11 +884,16 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 				memo.switchTo("flags")
 			end })
 		end
-		table.insert(offers, { name = "5 crates", does = "Skins and flags you don't own yet", picture = function(f)
-			return Dossier.art("crate_wood", { Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -12), Parent = f }) :: any
-		end, price = { kind = "robux", amount = (Catalog.product("crate5") :: Catalog.Product).price }, onBuy = function()
-			ctx.prompt("crate5")
-		end })
+		-- (bought on the Crates shelf, where the odds are)
+		if view.noRandom ~= true then
+			table.insert(offers, { name = "Crates", does = "Skins and flags you don't own yet", picture = function(f)
+				return Dossier.art("crate_wood", { Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -12), Parent = f }) :: any
+			end, price = { kind = "go", text = "SEE CRATES", glyph = "chest" }, onBuy = function()
+				memo.switchTo("crates")
+			end, onOpen = function()
+				memo.switchTo("crates")
+			end })
+		end
 		local cols = if innerW > 900 then 3 else 2
 		local ow = (innerW - (cols - 1) * GAP) / cols
 		local oh = 150
@@ -903,7 +947,7 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 			tone = "stars",
 			does = if left > 0 then `Double stars: {math.ceil(left / 60)} min of play left` else "Double stars for an hour of play",
 			picture = glyphPicture("star"),
-			price = { kind = "robux", amount = (Catalog.product("starBoost") :: Catalog.Product).price },
+			price = { kind = "robux", amount = LivePrices.of("starBoost") },
 			onBuy = function()
 				ctx.prompt("starBoost")
 			end,
@@ -927,7 +971,7 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 				does = b.does,
 				picture = glyphPicture(b.glyph),
 				foot = if have > 0 then `YOU HAVE {have}` else nil,
-				price = { kind = "robux", amount = (Catalog.product(b.key) :: Catalog.Product).price },
+				price = { kind = "robux", amount = LivePrices.of(b.key) },
 				onBuy = function()
 					ctx.prompt(b.key)
 				end,
@@ -978,7 +1022,7 @@ function Shop.open(host: Instance, ctx: Ctx): Kit.Modal
 	local tags: { [string]: { text: string, color: Color3 } } = {}
 	if view.starter == "ready" or view.starter == "active" then
 		local product = Catalog.product(Catalog.STARTER.product) :: Catalog.Product
-		tags.featured = { text = `-{math.round((1 - product.price / Catalog.STARTER.regular) * 100)}%`, color = C.stamp }
+		tags.featured = { text = `-{math.round((1 - LivePrices.of(product.key) / LivePrices.starterRegular()) * 100)}%`, color = C.stamp }
 	end
 	if deal then
 		tags.weapons = { text = "DEAL", color = C.stamp }

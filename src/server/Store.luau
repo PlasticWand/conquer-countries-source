@@ -16,6 +16,7 @@
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
 local MarketplaceService = game:GetService("MarketplaceService")
+local PolicyService = game:GetService("PolicyService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
@@ -58,6 +59,7 @@ end
 local deps: ProfileStore.Deps
 local profileRemote: RemoteEvent
 local grantedRemote: RemoteEvent
+local checkPolicy: (Player) -> ()
 
 -- Called with a leaving player before their last save (OpenFrontServer pays
 -- the stars of the match they are leaving), so the save doesn't depend on
@@ -105,6 +107,31 @@ local function save(player: Player, release: boolean): boolean
 	return ok
 end
 
+-- PolicyService: whether this player may have paid random items (our crates).
+-- Roblox requires the check; an unanswered one counts as restricted.
+function checkPolicy(player: Player)
+	for try = 1, 5 do
+		local ok, info = pcall(function(): any
+			return PolicyService:GetPolicyInfoForPlayerAsync(player)
+		end)
+		local e = entries[player.UserId]
+		if e == nil or player.Parent == nil then
+			return
+		end
+		if ok and type(info) == "table" then
+			local restricted = info.ArePaidRandomItemsRestricted ~= false
+			if RunService:IsStudio() and game:GetService("ServerStorage"):GetAttribute("ConquestNoRandom") == true then
+				restricted = true -- Studio: see what a restricted player sees
+			end
+			;(e.record :: any).noRandom = if restricted then true else nil
+			push(player)
+			return
+		end
+		task.wait(3 * try)
+	end
+	warn("[Store] PolicyService didn't answer: crates stay off for this player")
+end
+
 local function load(player: Player)
 	if loading[player.UserId] or entries[player.UserId] then
 		return
@@ -130,8 +157,11 @@ local function load(player: Player)
 		end
 		return
 	end
+	-- Paid random items stay off until Roblox says this player may have them.
+	local loaded: any = record or Profile.new()
+	loaded.noRandom = true
 	entries[player.UserId] = {
-		record = record or Profile.new(),
+		record = loaded,
 		saved = record ~= nil,
 		dirty = false,
 		doubleStars = double,
@@ -144,6 +174,7 @@ local function load(player: Player)
 		warn(`[Store] {player.UserId} plays unsaved: {reason}`)
 	end
 	push(player)
+	task.spawn(checkPolicy, player)
 	if loadedHook then
 		task.spawn(loadedHook, player)
 	end
@@ -236,11 +267,10 @@ local function onShop(player: Player, request: any): any
 		if grant then
 			Analytics.giftClaimed(player, #grant.items)
 		end
-	elseif request.op == "adCrate" then
-		-- A rewarded video ad for a free Cosmetic Crate (2026-11-15 review,
-		-- Bruno: "Do them all"). Roblox grants the crate1 product through
+	elseif request.op == "adReward" then
+		-- A rewarded video ad for stars. Roblox grants the product through
 		-- ProcessReceipt when the ad completes; nothing is saved here.
-		return Store.showAdCrate(player)
+		return Store.showAdReward(player)
 	elseif request.op == "settings" then
 		local PlayerSettings = require(Shared.PlayerSettings)
 		e.record.settings = PlayerSettings.sanitize(request.settings)
@@ -253,17 +283,17 @@ local function onShop(player: Player, request: any): any
 	return result
 end
 
--- Rewarded video ads (AdService): the reward is the Cosmetic Crate product,
--- granted like a purchase. One ad at a time a player, and AD_COOLDOWN_S
+-- Rewarded video ads (AdService): the reward is the 10,000 Stars product
+-- (Catalog.AD_REWARD), granted like a purchase. It was a crate until
+-- 2026-12-24: Roblox doesn't allow a random item as an ad's reward. One ad at a time a player, and AD_COOLDOWN_S
 -- between completed ones on this server (Roblox applies its own limits too).
-Store.AD_PRODUCT = "crate1"
 Store.AD_COOLDOWN_S = 10 * 60
 local adReward: any = nil
 local adBusy: { [Player]: boolean } = {}
 local adDoneAt: { [Player]: number } = {}
 
-function Store.showAdCrate(player: Player): { [string]: any }
-	local id = Products[Store.AD_PRODUCT]
+function Store.showAdReward(player: Player): { [string]: any }
+	local id = Products[Catalog.AD_REWARD]
 	if id == nil or RunService:IsStudio() then
 		return { ok = false, reason = "unavailable" }
 	end
@@ -668,13 +698,11 @@ local function generalCrate(player: Player)
 	end
 	-- The day's crate.
 	if Profile.generalDue(e.record, os.time() // 86400) then
-		local item = Profile.openCrate(e.record, roll)
+		local item, paid = Profile.paidCrate(e.record, roll)
 		if item then
 			table.insert(items, item.id)
-		else
-			e.record.stars += Profile.DUPLICATE_STARS
-			stars = Profile.DUPLICATE_STARS
 		end
+		stars = paid
 	end
 	if #items == 0 and stars == 0 then
 		return

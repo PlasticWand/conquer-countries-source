@@ -70,6 +70,7 @@ local OpenFrontServer = {}
 
 local TICK = 0.1 -- Config.msPerTick
 local MAX_STEPS_PER_FRAME = 3
+local START_LIMIT_S = 12 -- a match still setting up after this never will
 local RESULTS_SECONDS = 15
 -- PLAY AGAIN from a public match: how long after arriving at a hub its
 -- queue for the next one starts (the party re-forms and the menu loads first).
@@ -120,6 +121,7 @@ type Match = {
 	id: string,
 	runner: any,
 	replicator: any,
+	startingAt: number?, -- when startMatch began (replicator is nil until it is done)
 	public: boolean,
 	queue: string?, -- the public lobby it came from (its id)
 	kind: string?, -- that lobby's kind (PublicLobbies.KIND_*)
@@ -310,6 +312,7 @@ local function newMatch(public: boolean, folderName: string, gameConfig: { [stri
 		id = id,
 		runner = runner,
 		replicator = nil :: any,
+		startingAt = nil,
 		public = public,
 		queue = nil,
 		kind = nil,
@@ -365,7 +368,19 @@ local function payStars(match: Match, player: Player)
 	local minutes = (match.aliveTicks[player] or 0) / 600
 	local placement = table.find(ranked, me) or #ranked
 	local sawResult = winner ~= nil or not me:isAlive()
-	Analytics.matchFinished(player, match.matchesBefore[player] or 1, minutes, placement, match.id, sawResult)
+	-- How it was going for someone who quits alive (LeftMatchAlive's fields).
+	local left = nil
+	if not sawResult then
+		local share = me:numTilesOwned() / math.max(1, g:totalLandTiles()) * 100
+		local land = if share < 0.1 then "under 0.1%" elseif share < 1 then "0.1-1%" elseif share < 5 then "1-5%" elseif share < 20 then "5-20%" else "over 20%"
+		local config = match.runner.gameConfig
+		left = {
+			map = tostring((g :: any).mapName or "?"),
+			kind = if config.tutorial then "tutorial" elseif match.public then "public" else "solo " .. tostring(config.difficulty),
+			state = `{land} {if #me:incomingAttacks() > 0 then "attacked" else "calm"}`,
+		}
+	end
+	Analytics.matchFinished(player, match.matchesBefore[player] or 1, minutes, placement, match.id, sawResult, left)
 	Store.matchEnded(player, {
 		won = won,
 		placement = table.find(ranked, me) or #ranked,
@@ -415,6 +430,7 @@ local function soloConfig(mapType: string, difficulty: string, tutorial: boolean
 end
 
 local function startMatch(match: Match)
+	match.startingAt = os.clock()
 	for player in match.members do
 		local key = keyOf(player)
 		local friends = friendsOf(key)
@@ -1190,6 +1206,18 @@ local function onHeartbeat(dt: number)
 		elseif match.endedAt == nil and match.runner:isPaused() then
 			match.accum = 0
 			-- Turns stop while paused; the unpause intent restarts them.
+		elseif match.endedAt == nil and match.replicator == nil then
+			-- Setting up ran out of Roblox's script time (a busy server;
+			-- 4 solo matches on 2026-12-23 and 24) and will never finish: its
+			-- players go back to the menu and are told, instead of waiting on a
+			-- match that never starts.
+			if match.startingAt ~= nil and os.clock() - match.startingAt >= START_LIMIT_S then
+				warn(`OpenFront: match {match.id} never started`)
+				match.endedAt = os.clock() - RESULTS_SECONDS
+				for player in match.members do
+					remotes.Status:FireClient(player, { phase = "menu", notice = "That match didn't start. Press PLAY to try again." })
+				end
+			end
 		elseif match.endedAt == nil then
 			match.accum = math.min(match.accum + dt, TICK * MAX_STEPS_PER_FRAME)
 			while match.accum >= TICK do
