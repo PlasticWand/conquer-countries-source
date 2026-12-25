@@ -152,9 +152,20 @@ local KEYCODES = {
 	Enum.KeyCode.Minus, -- the ARSENAL slot (Conquest's Arsenal)
 }
 -- UnitDisplay shows no count for bombs (not "countable").
--- Style B's build tiles (Bruno, 2026-11-24).
-local SLOT_BG = Color3.fromHex("#18251E")
-local SLOT_HOVER = Color3.fromHex("#24382D")
+-- A slot's colour says what it is for (Bruno, 2026-12-24: a little colour in
+-- the match): green earns, blue defends, orange fights, red is a bomb or an
+-- Arsenal weapon. All light, so ink reads on them.
+local EARN, GUARD, FIGHT, BOMB, MORE = Color3.fromHex("#8CE68F"), Color3.fromHex("#8FD2FF"), Color3.fromHex("#FFC46B"), Color3.fromHex("#FFB3A6"), Color3.fromHex("#DBB0FF")
+local SLOT_COLOR: { [string]: Color3 } = {
+	City = EARN, Factory = EARN, Port = EARN,
+	["Defense Post"] = GUARD, ["SAM Launcher"] = GUARD,
+	["Missile Silo"] = FIGHT, Warship = FIGHT,
+}
+local function slotColor(type_: string): Color3
+	return SLOT_COLOR[type_] or BOMB
+end
+local WHITE = Color3.new(1, 1, 1)
+local IDLE_PLATE = Color3.fromHex("#D3D0C4")
 -- How tall a host's slots are: its SlotH (the desktop bar), else 104.
 local function slotHeight(host: Instance): number
 	local h = host:GetAttribute("SlotH")
@@ -214,8 +225,8 @@ local SLOT_ART = {
 -- red, the rest manila; ink text in the stencil face. Kit.setEnabled still
 -- dims them.
 local BUTTON: { [string]: { bg: Color3, text: Color3, stroke: Color3 } } = {
-	primary = { bg = T.hazard, text = T.inkBlack, stroke = Color3.fromHex("#8A6A12") },
-	danger = { bg = Color3.fromHex("#B8301C"), text = HudStyle.TEXT, stroke = Color3.fromHex("#6E1A14") },
+	primary = { bg = T.hazard, text = T.inkBlack, stroke = HudStyle.EDGE },
+	danger = { bg = HudStyle.WASH.red, text = T.sheet, stroke = HudStyle.EDGE },
 	secondary = { bg = HudStyle.INSET, text = HudStyle.CHIP_TEXT, stroke = HudStyle.EDGE },
 	chip = { bg = HudStyle.INSET, text = HudStyle.CHIP_TEXT, stroke = HudStyle.EDGE },
 	dark = { bg = HudStyle.INSET, text = HudStyle.CHIP_TEXT, stroke = HudStyle.EDGE },
@@ -235,7 +246,7 @@ local function button(kind: string, props: { [string]: any }): TextButton
 	local stroke = b:FindFirstChildOfClass("UIStroke")
 	if stroke then
 		stroke.Color = style.stroke
-		stroke.Thickness = 1.5
+		stroke.Thickness = 3
 	end
 	local corner = b:FindFirstChildOfClass("UICorner")
 	if corner then
@@ -258,8 +269,9 @@ local function panel(props: { [string]: any }): Frame
 	local frame = Kit.new("ImageLabel", Dossier.merge({ BackgroundColor3 = HudStyle.BG, BorderSizePixel = 0, Image = "" }, props)) :: any
 	-- Takes clicks, so nothing under the sheet reacts.
 	frame.Active = true
-	Kit.corner(12).Parent = frame
-	Kit.stroke(HudStyle.EDGE, 2, 0).Parent = frame
+	Kit.corner(6).Parent = frame
+	Kit.stroke(HudStyle.EDGE, 4, 0).Parent = frame
+	HudStyle.shadow(frame, 6)
 	return frame
 end
 
@@ -284,20 +296,21 @@ end
 local function plate(parent: Instance, kind: "yellow" | "pale" | "red", pic: string?, glyph: string?, label: string, props: { [string]: any }): (GuiButton, TextLabel?)
 	local b: any
 	if kind == "red" then
-		b = Kit.new("TextButton", Dossier.merge({ Text = "", AutoButtonColor = false, BackgroundColor3 = Color3.fromHex("#B8301C"), BorderSizePixel = 0 }, props))
-		Kit.corner(10).Parent = b
-		Kit.stroke(Color3.fromHex("#6E1A14"), 2, 0).Parent = b
+		b = Kit.new("TextButton", Dossier.merge({ Text = "", AutoButtonColor = false, BackgroundColor3 = HudStyle.WASH.red, BorderSizePixel = 0 }, props))
+		Kit.corner(8).Parent = b
+		Kit.stroke(HudStyle.EDGE, 4, 0).Parent = b
+		HudStyle.shadow(b, 5)
 		b.Activated:Connect(Dossier.click)
 	elseif kind == "yellow" then
 		b = HudStyle.goldPlate(Dossier.merge({ AnchorPoint = Vector2.new(0, 0) }, props), 10)
 	else
-		b = HudStyle.panel("ImageButton", Dossier.merge({ Image = "", BackgroundColor3 = HudStyle.INSET, AnchorPoint = Vector2.new(0, 0) }, props), 10)
+		b = HudStyle.panel("ImageButton", Dossier.merge({ Image = "", BackgroundColor3 = T.sheet, AnchorPoint = Vector2.new(0, 0) }, props), 10)
 		b.Activated:Connect(Dossier.click)
 	end
 	Dossier.clicky(b, 1.05)
 	local row = Kit.new("Frame", { Name = "Row", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = b })
 	Kit.list(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = row
-	local ink = if kind == "yellow" then HudStyle.BROWN else HudStyle.TEXT
+	local ink = if kind == "red" then T.sheet else HudStyle.TEXT
 	local h = (props.Size :: UDim2).Y.Offset
 	local iconProps = { Size = UDim2.fromOffset(h - 16, h - 16), LayoutOrder = 1, Parent = row }
 	if not (pic and Dossier.art(pic, iconProps)) and glyph then
@@ -319,21 +332,28 @@ local function setUsable(b: GuiButton, usable: boolean)
 	b.Interactable = usable
 	for _, d in b:GetDescendants() do
 		if d:IsA("TextLabel") then
-			d.TextTransparency = if usable then 0 else 0.5
+			d.TextTransparency = if usable then 0 else 0.35
 		elseif d:IsA("ImageLabel") then
-			d.ImageTransparency = if usable then 0 else 0.5
+			d.ImageTransparency = if usable then 0 else 0.35
 		end
 	end
-	-- Greyed, so a plate you can't use never reads as ready.
-	b.BackgroundTransparency = if usable then 0 else 0.45
+	-- Flat grey, so a plate you can't use never reads as ready and its words
+	-- still read over the map (see-through ones didn't).
+	local on = b:GetAttribute("UsableColor")
+	if on == nil then
+		on = b.BackgroundColor3
+		b:SetAttribute("UsableColor", on)
+	end
+	b.BackgroundColor3 = if usable then on :: Color3 else IDLE_PLATE
 end
 
 -- A pinned paper slip (mockup A), scaled up on desktop.
 local function slip(self: any, name: string, w: number, h: number): ImageLabel
 	local s = Kit.new("ImageLabel", { Name = name, BackgroundColor3 = HudStyle.BG, BorderSizePixel = 0, Image = "", Size = UDim2.fromOffset(w, h), Visible = false, ZIndex = 6, Parent = self.parent }) :: ImageLabel
 	s.Active = true
-	Kit.corner(12).Parent = s
-	Kit.stroke(HudStyle.EDGE, 2, 0).Parent = s
+	Kit.corner(6).Parent = s
+	Kit.stroke(HudStyle.EDGE, 3, 0).Parent = s
+	HudStyle.shadow(s, 4)
 	Kit.new("UIScale", { Scale = if self.phone then 1 else 1.4, Parent = s })
 	return s
 end
@@ -581,25 +601,32 @@ local function arsenalSig(state: any): string
 	return table.concat(out, ",")
 end
 
+-- A slot's edge: ink, or fat red while it is the one being placed.
+local function pickStroke(stroke: UIStroke, on: boolean)
+	stroke.Color = if on then HudStyle.BAD else HudStyle.EDGE
+	stroke.Thickness = if on then 6 else 3
+end
+
 -- One build slot (UnitDisplay's): key, count, icon, price, tooltip.
 function OfActions._slot(self: any, item: any, width: number, order: number, parent: Instance): any
 	local state = self.state
 	-- A dark key tile (style B, 2026-11-24: flat, rounded), as tall as its
 	-- host asks (the desktop bar's SlotH), else 104.
 	local h = slotHeight(parent)
-	local b = Kit.new("ImageButton", { Name = item.type, AutoButtonColor = false, BackgroundColor3 = SLOT_BG, BorderSizePixel = 0, Image = "", Size = UDim2.fromOffset(width, h), LayoutOrder = order, Parent = parent }) :: any
+	local tint = slotColor(item.type)
+	local b = Kit.new("ImageButton", { Name = item.type, AutoButtonColor = false, BackgroundColor3 = tint, BorderSizePixel = 0, Image = "", Size = UDim2.fromOffset(width, h), LayoutOrder = order, Parent = parent }) :: any
 	Kit.corner(10).Parent = b
 	local stroke = Kit.stroke(T.hazard, 3, 0)
-	stroke.Enabled = false
+	pickStroke(stroke, false)
 	stroke.Parent = b
-	Kit.label({ Name = "Key", Text = item.key, FontFace = Theme.font.stencil, TextSize = 17, TextColor3 = T.sheetLine, Position = UDim2.fromOffset(6, 3), Parent = b })
-	Kit.label({ Name = "Count", Text = "", FontFace = Theme.font.stencil, TextSize = 17, TextColor3 = T.sheet, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 3), Parent = b })
-	local iconSize = if h < 104 then 44 else 50
-	local iconProps = { Name = "Icon", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, if h < 104 then 20 else 24), Size = UDim2.fromOffset(iconSize, iconSize), Parent = b }
+	Kit.label({ Name = "Key", Text = item.key, FontFace = Theme.font.stencil, TextSize = 17, TextColor3 = HudStyle.SOFT, Visible = not self.phone, Position = UDim2.fromOffset(6, 3), Parent = b })
+	Kit.label({ Name = "Count", Text = "", FontFace = Theme.font.stencil, TextSize = 19, TextColor3 = HudStyle.TEXT, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 3), Parent = b })
+	local iconSize = if h < 104 then 42 else 50
+	local iconProps = { Name = "Icon", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, if h < 104 then 12 else 24), Size = UDim2.fromOffset(iconSize, iconSize), Parent = b }
 	if Dossier.art(SLOT_ART[item.type] or "", iconProps) == nil then
-		Kit.glyph(SLOT_ICON[item.type] or "build", Dossier.merge({ ImageColor3 = T.sheet }, iconProps))
+		Kit.glyph(SLOT_ICON[item.type] or "build", Dossier.merge({ ImageColor3 = HudStyle.TEXT }, iconProps))
 	end
-	Kit.label({ Name = "Cost", Text = "", FontFace = Theme.font.stencil, TextSize = if h < 104 then 20 else 23, TextColor3 = T.hazard, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -3), Parent = b })
+	Kit.label({ Name = "Cost", Text = "", FontFace = Theme.font.stencil, TextSize = if h < 104 then 20 else 23, TextColor3 = HudStyle.TEXT, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -3), Parent = b })
 	b.Activated:Connect(function()
 		Dossier.thud()
 		self:_pressItem(item.type)
@@ -608,10 +635,10 @@ function OfActions._slot(self: any, item: any, width: number, order: number, par
 		if Kit.covered(b) then
 			return
 		end
-		b.BackgroundColor3 = SLOT_HOVER
+		b.BackgroundColor3 = tint:Lerp(WHITE, 0.5)
 	end)
 	b.MouseLeave:Connect(function()
-		b.BackgroundColor3 = SLOT_BG
+		b.BackgroundColor3 = tint
 	end)
 	Kit.tip(b, function(card)
 		for _, it in HudModel.buildItems(state) do
@@ -646,15 +673,15 @@ end
 -- match"): its icon dimmed under a lock, UNLOCK under it; a tap opens the
 -- unlock card (stars progress, Robux price).
 function OfActions._lockedSlot(self: any, l: HudModel.LockedWeapon, width: number, order: number, parent: Instance): any
-	local b = Kit.new("ImageButton", { Name = "Locked_" .. l.id, AutoButtonColor = false, BackgroundColor3 = SLOT_BG, BackgroundTransparency = 0.3, BorderSizePixel = 0, Image = "", Size = UDim2.fromOffset(width, slotHeight(parent)), LayoutOrder = order, Parent = parent }) :: any
+	local b = Kit.new("ImageButton", { Name = "Locked_" .. l.id, AutoButtonColor = false, BackgroundColor3 = slotColor(l.type), BackgroundTransparency = 0.3, BorderSizePixel = 0, Image = "", Size = UDim2.fromOffset(width, slotHeight(parent)), LayoutOrder = order, Parent = parent }) :: any
 	b:SetAttribute("keepDrawer", true)
 	Kit.corner(10).Parent = b
 	local iconProps = { Name = "Icon", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 24), Size = UDim2.fromOffset(50, 50), ImageTransparency = 0.6, Parent = b }
 	if Dossier.art(SLOT_ART[l.type] or "", iconProps) == nil then
-		Kit.glyph(SLOT_ICON[l.type] or "build", Dossier.merge({ ImageColor3 = T.sheet }, iconProps))
+		Kit.glyph(SLOT_ICON[l.type] or "build", Dossier.merge({ ImageColor3 = HudStyle.TEXT }, iconProps))
 	end
-	Kit.glyph("lock", { Name = "Lock", ImageColor3 = T.hazard, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -5, 0, 5), Size = UDim2.fromOffset(20, 20), Parent = b })
-	Kit.label({ Name = "Cost", Text = "UNLOCK", FontFace = Theme.font.stencil, TextSize = 15, TextColor3 = T.hazard, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Parent = b })
+	Kit.glyph("lock", { Name = "Lock", ImageColor3 = HudStyle.TEXT, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -5, 0, 5), Size = UDim2.fromOffset(20, 20), Parent = b })
+	Kit.label({ Name = "Cost", Text = "UNLOCK", FontFace = Theme.font.stencil, TextSize = 17, TextColor3 = HudStyle.TEXT, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Parent = b })
 	b.Activated:Connect(function()
 		Dossier.thud()
 		self:_toggleArsenal(false)
@@ -727,19 +754,17 @@ function OfActions._buildSlots(self: any)
 		return
 	end
 
-	-- Purple, the Locker's and the Arsenal's colour (style B).
-	local slot = Kit.new("ImageButton", { Name = "Arsenal", AutoButtonColor = false, BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Image = "", Size = UDim2.fromOffset(width, slotHeight(bar)), LayoutOrder = 22, Parent = bar }) :: any
+	local slot = Kit.new("ImageButton", { Name = "Arsenal", AutoButtonColor = false, BackgroundColor3 = MORE, BorderSizePixel = 0, Image = "", Size = UDim2.fromOffset(width, slotHeight(bar)), LayoutOrder = 22, Parent = bar }) :: any
 	-- The phone's build drawer stays open for the fly-out (OfHud).
 	slot:SetAttribute("keepDrawer", true)
 	Kit.corner(10).Parent = slot
-	Kit.new("UIGradient", { Rotation = 70, Color = ColorSequence.new(Color3.fromHex("#8A4FE0"), Color3.fromHex("#2A1650")), Parent = slot })
 	local stroke = Kit.stroke(T.hazard, 3, 0)
-	stroke.Enabled = false
+	pickStroke(stroke, false)
 	stroke.Parent = slot
-	Kit.label({ Name = "Key", Text = "-", FontFace = Theme.font.stencil, TextSize = 17, TextColor3 = T.sheetLine, Position = UDim2.fromOffset(6, 3), Parent = slot })
-	Kit.label({ Name = "Count", Text = if #extra > 0 then tostring(#extra) else "", FontFace = Theme.font.stencil, TextSize = 17, TextColor3 = Color3.fromHex("#E4CFFF"), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 3), Parent = slot })
-	Kit.glyph("shield", { Name = "Icon", ImageColor3 = Color3.new(1, 1, 1), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 22), Size = UDim2.fromOffset(40, 40), Parent = slot })
-	Kit.label({ Name = "Cost", Text = "ARSENAL", FontFace = Theme.font.stencil, TextSize = 15, TextColor3 = Color3.new(1, 1, 1), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Parent = slot })
+	Kit.label({ Name = "Key", Text = "-", FontFace = Theme.font.stencil, TextSize = 17, TextColor3 = HudStyle.SOFT, Visible = not self.phone, Position = UDim2.fromOffset(6, 3), Parent = slot })
+	Kit.label({ Name = "Count", Text = if #extra > 0 then tostring(#extra) else "", FontFace = Theme.font.stencil, TextSize = 17, TextColor3 = HudStyle.TEXT, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 3), Parent = slot })
+	Dossier.art("slot_mega", { Name = "Icon", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, if slotHeight(bar) < 90 then 10 else 24), Size = UDim2.fromOffset(46, 46), Parent = slot })
+	Kit.label({ Name = "Cost", Text = "MORE", FontFace = Theme.font.stencil, TextSize = 20, TextColor3 = HudStyle.TEXT, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -3), Parent = slot })
 	Kit.tip(slot, function(card)
 		Kit.text({ Text = "Arsenal", FontFace = Theme.font.uiHeavy, TextSize = 19, LayoutOrder = 1, Parent = card })
 		Kit.text({ Text = "Your Arsenal weapons", TextSize = 16, TextColor3 = C.fgSoft, LayoutOrder = 2, Parent = card })
@@ -764,7 +789,7 @@ function OfActions._buildSlots(self: any)
 		local rowWidth = 11 * width + 6 + 11 * 4 -- ten slots, the gap, ARSENAL
 		local n = #extra + #locked
 		local w = math.min(width, math.floor((rowWidth - 4 * n) / (n + 1)))
-		local back = Kit.new("ImageButton", { Name = "ArsenalBack", AutoButtonColor = false, BackgroundColor3 = Color3.fromHex("#4A3A12"), BorderSizePixel = 0, Size = UDim2.fromOffset(w, 104), LayoutOrder = 30, Visible = false, Parent = bar }) :: any
+		local back = Kit.new("ImageButton", { Name = "ArsenalBack", AutoButtonColor = false, BackgroundColor3 = HudStyle.GOLD_TOP, BorderSizePixel = 0, Size = UDim2.fromOffset(w, 104), LayoutOrder = 30, Visible = false, Parent = bar }) :: any
 		back:SetAttribute("keepDrawer", true)
 		Kit.corner(4).Parent = back
 		Kit.glyph("chevronRight", { Name = "Icon", ImageColor3 = T.hazard, Rotation = 180, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 24), Size = UDim2.fromOffset(46, 46), Parent = back })
@@ -790,7 +815,7 @@ function OfActions._buildSlots(self: any)
 	local cells = #extra + #locked
 	local cols = math.min(cells, 4)
 	local rows = math.ceil(cells / 4)
-	local fly = Kit.new("Frame", { Name = "ArsenalFly", BackgroundColor3 = Color3.fromHex("#1A1B15"), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 1), Size = UDim2.fromOffset(cols * 73 + (cols - 1) * 4 + 16, rows * 104 + (rows - 1) * 4 + 16), Visible = false, ZIndex = 8, Parent = self.parent })
+	local fly = Kit.new("Frame", { Name = "ArsenalFly", BackgroundColor3 = HudStyle.BG, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 1), Size = UDim2.fromOffset(cols * 73 + (cols - 1) * 4 + 16, rows * 104 + (rows - 1) * 4 + 16), Visible = false, ZIndex = 8, Parent = self.parent })
 	Kit.corner(6).Parent = fly
 	Kit.stroke(T.hazard, 2, 0.2).Parent = fly
 	Kit.padding(8, 8).Parent = fly
@@ -853,13 +878,13 @@ function OfActions.choose(self: any, unitType: string?)
 	for t, b in self.itemButtons do
 		local stroke = b:FindFirstChildOfClass("UIStroke")
 		if stroke then
-			stroke.Enabled = t == unitType
+			pickStroke(stroke, t == unitType)
 		end
 	end
 	if self.arsenalSlot then
 		local stroke = self.arsenalSlot:FindFirstChildOfClass("UIStroke")
 		if stroke then
-			stroke.Enabled = unitType ~= nil and ArsenalUnits.KEY[unitType] ~= nil
+			pickStroke(stroke, unitType ~= nil and ArsenalUnits.KEY[unitType] ~= nil)
 		end
 		if unitType ~= nil and self.arsenalOpen then
 			self:_toggleArsenal(false)
@@ -1917,7 +1942,7 @@ function OfActions._refreshBar(self: any)
 			-- when it can't be used, the price red when you can't afford it.
 			b.Active = true
 			local cost = b:FindFirstChild("Cost") :: TextLabel
-			cost.TextColor3 = if item.cost > state.gold then Color3.fromHex("#FF6B5A") else T.hazard
+			cost.TextColor3 = if item.cost > state.gold then HudStyle.BAD else HudStyle.TEXT
 			local icon = b:FindFirstChild("Icon") :: ImageLabel
 			icon.ImageTransparency = if item.enabled then 0 else 0.55
 			b.BackgroundTransparency = if item.enabled then 0 else 0.3
@@ -2414,7 +2439,7 @@ function OfActions._showMenu(self: any, menu: any, stack: { { title: string?, it
 	-- The red centre: close, or back from a deeper ring.
 	local centre = Kit.new("TextButton", { Name = "Centre", Text = "", AutoButtonColor = false, BackgroundColor3 = T.stamp, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(60, 60), ZIndex = 6, Parent = wheel })
 	Kit.corner(30).Parent = centre
-	Kit.stroke(Color3.fromHex("#6E1A14"), 2, 0).Parent = centre
+	Kit.stroke(HudStyle.EDGE, 4, 0).Parent = centre
 	if root then
 		Kit.glyph("close", { ImageColor3 = T.sheet, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(26, 26), ZIndex = 6, Parent = centre })
 	else

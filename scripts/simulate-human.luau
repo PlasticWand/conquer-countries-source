@@ -61,6 +61,18 @@ assert(human, "the human wasn't added")
 local exec = NationExecution.new(gameID, { playerInfo = human:info(), spawnCell = nil })
 game:addExecution(exec)
 
+-- Solo waits for the player's own pick: a seeded land tile.
+do
+	math.randomseed(seed)
+	local total = game:width() * game:height()
+	for _ = 1, 100000 do
+		local tile = math.random(0, total - 1)
+		if game:isLand(tile) and not game:hasOwner(tile) then
+			runner:intent("sim-human", { type = "spawn", tile = tile })
+			break
+		end
+	end
+end
 local paced = false
 local started = os.clock()
 local peak, peakAt = 0, 0

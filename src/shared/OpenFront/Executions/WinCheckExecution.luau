@@ -38,6 +38,10 @@ end
 function WinCheckExecution.checkWinnerFFA(self: WinCheckExecution)
 	local max = nil
 	for _, p in self.mg:players() do
+		-- Conquest: the night's zombies never win (a timed match can end at night).
+		if (p :: any).isZombie then
+			continue
+		end
 		if max == nil or p:numTilesOwned() > max:numTilesOwned() then
 			max = p
 		end

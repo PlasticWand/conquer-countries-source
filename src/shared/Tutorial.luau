@@ -76,8 +76,11 @@ Tutorial.AUTO_SPAWN_S = 12
 Tutorial.GROW_TAPS = 1
 Tutorial.GROW_READY = 0.3
 Tutorial.EARLY_S = 2.0
--- "attack" is passed over when nobody borders the player this long.
-Tutorial.CONTACT_WAIT_S = 25
+-- "attack" is passed over when nobody borders the player this long; until
+-- then the mark leads outward, and meeting someone starts the step's time
+-- again (2026-12-24: at 25 s it was skipped for players still growing).
+Tutorial.CONTACT_WAIT_S = 70
+Tutorial.CONTACT_NUDGE_S = 2
 -- "ratio": one tap on the 35% stop, held RATIO_HOLD_S. Never a push to send
 -- everything; above RATIO_HIGH the card says to come back down. (RoWorld: a
 -- precise slider target lost 19.4% of the players on this step.)
@@ -521,6 +524,9 @@ function Tutorial.newRun()
 			end
 			if self.neighbour == nil or self.neighbour ~= o.neighbour then
 				if o.neighbour ~= nil then
+					if self.neighbour == nil then
+						self.stepT = 0
+					end
 					self.neighbour, self.neighbourName = o.neighbour, o.neighbourName
 					say(o.touch)
 				elseif self.stepT > Tutorial.CONTACT_WAIT_S then
@@ -529,7 +535,7 @@ function Tutorial.newRun()
 				else
 					self.neighbour = nil
 					self.card.text = Tutorial.CONTACT_WAIT_LINE
-					if self.idle > Tutorial.NUDGE_S then
+					if self.idle > Tutorial.CONTACT_NUDGE_S then
 						target = "frontier"
 					end
 				end

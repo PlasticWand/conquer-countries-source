@@ -38,21 +38,52 @@ def skins():
 
 
 def skin_page():
-    cell = 128
+    """Each pattern on a little country of its own colour, in ink, big enough
+    to tell apart (Comic War, 2026-12-24: on one flat blue square they all
+    looked the same, and like missing pictures)."""
+    import math
+
+    cell, ss = 128, 4
     items = skins()
     img = Image.new("RGBA", (8 * cell, 8 * cell), (0, 0, 0, 0))
     cells = {}
-    for i, (sid, scale, rows) in enumerate(items):
-        tile = Image.new("RGBA", (cell, cell), BASE + (255,))
-        draw = ImageDraw.Draw(tile)
-        px = 4 * (2 ** scale)  # preview pixels per pattern cell
+    big = cell * ss
+    # A country: a wobbly blob.
+    pts = []
+    for k in range(120):
+        a = 2 * math.pi * k / 120
+        r = 0.415 + 0.032 * math.sin(3 * a + 0.6) + 0.022 * math.sin(5 * a + 2) + 0.012 * math.sin(9 * a)
+        pts.append((big * (0.5 + r * math.cos(a) * 1.04), big * (0.5 + r * math.sin(a) * 0.96)))
+    land = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(land).polygon(pts, fill=255)
+    edge = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(edge).line(pts + pts[:2], fill=255, width=4 * ss, joint="curve")
+    colours = [(242, 78, 64), (46, 155, 255), (52, 178, 90), (162, 92, 234), (255, 150, 40), (18, 184, 176), (255, 96, 160), (250, 196, 30)]
+    for i, (sid, _scale, rows) in enumerate(items):
+        base = colours[(i * 3) % len(colours)]
+        shade = tuple(round(c * 0.55) for c in base)
         h, w = len(rows), len(rows[0])
-        for y in range(0, cell, px):
-            for x in range(0, cell, px):
-                if rows[(y // px) % h][(x // px) % w] == "#":
-                    draw.rectangle((x, y, x + px - 1, y + px - 1), fill=SHADE + (255,))
+        tile = Image.new("RGBA", (big, big), base + (255,))
+        draw = ImageDraw.Draw(tile)
+        ink = [(x, y) for y in range(h) for x in range(w) if rows[y][x] == "#"]
+        if max(w, h) >= 12:
+            # A picture (star, tank, crown...): one of it, in the middle.
+            x0, x1 = min(x for x, _ in ink), max(x for x, _ in ink) + 1
+            y0, y1 = min(y for _, y in ink), max(y for _, y in ink) + 1
+            px = max(1, int(big * 0.64 / max(x1 - x0, y1 - y0)))
+            ox, oy = round(big / 2 - px * (x0 + x1) / 2), round(big / 2 - px * (y0 + y1) / 2)
+            spots = [(ox + x * px, oy + y * px) for x, y in ink]
+        else:
+            # A texture: about three repeats across.
+            px = max(4 * ss, round(big / (3 * max(w, h))))
+            spots = [(x, y) for y in range(0, big, px) for x in range(0, big, px) if rows[(y // px) % h][(x // px) % w] == "#"]
+        for x, y in spots:
+            draw.rectangle((x, y, x + px - 1, y + px - 1), fill=shade + (255,))
+        out = Image.new("RGBA", (big, big), (17, 17, 17, 0))
+        out.paste(tile, (0, 0), land)
+        out.paste(Image.new("RGBA", (big, big), (17, 17, 17, 255)), (0, 0), edge)
         col, row = i % 8, i // 8
-        img.paste(tile, (col * cell, row * cell))
+        img.paste(out.resize((cell, cell), Image.LANCZOS), (col * cell, row * cell))
         cells[sid] = (1, col, row)
     img.save(OUT / "skins-1.png")
     return cells

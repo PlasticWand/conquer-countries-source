@@ -80,7 +80,8 @@ function Catalog.crateable(c: Cosmetic): boolean
 	if c.kind == "skin" then
 		return set ~= "general" and set ~= "campaign" -- subscribers' and the pass's: never in crates
 	end
-	return set == "country"
+	-- (f_xx is OpenFront's blank flag, "None": a crate gave it until 2026-12-24)
+	return set == "country" and c.id ~= "f_xx"
 end
 
 export type Weapon = {
@@ -99,7 +100,7 @@ export type Weapon = {
 -- The Arsenal. Each weapon has a counter (docs/design/ARSENAL-2.md):
 --   Reinforcements  costs gold, 30 s cooldown, never above your troop limit
 --   Mega Nuke       SAMs intercept it; it flies slower than an Atom Bomb, so
---                   the target sees it longer; 2.5M gold
+--                   the target sees it longer; 10M gold, twice a Hydrogen Bomb
 Catalog.ARSENAL = {
 	{
 		id = "w_reinforce",
@@ -114,8 +115,8 @@ Catalog.ARSENAL = {
 	{
 		id = "w_mega",
 		name = "Mega Nuke",
-		desc = "Twice the blast radius of an Atom Bomb",
-		bullets = { "4x the blast area", "2.5M gold a launch" },
+		desc = "The biggest blast in the game",
+		bullets = { "1.7x a Hydrogen Bomb's blast", "10M gold a launch" },
 		stars = 30000,
 		product = "unlockMega",
 		weapon = "megaNuke",
@@ -260,10 +261,10 @@ Catalog.PRODUCTS = {
 	{ key = "flagEpic", kind = "product", name = "Epic Flag", price = 99, desc = "The epic flag you picked in the Flag Shop, yours to keep." },
 	{ key = "flagLegendary", kind = "product", name = "Legendary Flag", price = 149, desc = "The legendary flag you picked in the Flag Shop, yours to keep." },
 	{ key = "unlockReinforce", kind = "product", name = "Arsenal: Reinforcements", price = 79, desc = "Unlock Reinforcements for good: troops for gold, every 30 seconds." },
-	{ key = "unlockMega", kind = "product", name = "Arsenal: Mega Nuke", price = 129, desc = "Unlock the Mega Nuke for good: twice an Atom Bomb's blast radius." },
+	{ key = "unlockMega", kind = "product", name = "Arsenal: Mega Nuke", price = 129, desc = "Unlock the Mega Nuke for good: the biggest blast in the game." },
 	{ key = "unlockScatter", kind = "product", name = "Arsenal: Scattershot", price = 129, desc = "Unlock the Scattershot for good: an Atom Bomb with 4 to 6 warheads around it." },
 	{ key = "starterPack", kind = "product", name = "Starter Pack", price = 39, desc = "Mega Nuke, Scattershot and 2x Stars for good. Once per player, for a limited time." },
-	{ key = "takeover", kind = "product", name = "Takeover", price = 25, desc = "Take command of the AI nation that eliminated you: its land, army, gold and buildings." },
+	{ key = "takeover", kind = "product", name = "Takeover", price = 20, desc = "Take command of the AI nation that eliminated you: its land, army, gold and buildings." },
 	-- In-match boosts (Bruno, 2026-11-23: names, prices and limits approved).
 	{ key = "warChest", kind = "product", name = "War Chest", price = 25, desc = "Gold now in your match: three minutes of your income, at least 500K. Once every two minutes." },
 	{ key = "rearm", kind = "product", name = "Instant Rearm", price = 15, desc = "Every silo, SAM, battery, airfield and railgun of yours reloads at once. Once a minute." },

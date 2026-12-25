@@ -63,12 +63,6 @@ local GOOD_LIGHT = HudStyle.GOOD
 local RED = HudStyle.BAD
 local GOLD_INK = HudStyle.GOLD
 local INSET = HudStyle.INSET
--- The result card stays a paper folder, in ink.
-local PAPER_INK = C.inkBlack
-local PAPER_GOLD = Color3.fromHex("#B07A0E")
-local PAPER_RED = C.stamp
-local paperStencil = Dossier.stencil
-local paperTyped = Dossier.typed
 
 -- Condensed caps and typewriter lines, light by default on the dark HUD.
 local function stencil(props: { [string]: any }): TextLabel
@@ -84,6 +78,9 @@ local function typed(props: { [string]: any }): TextLabel
 	return Dossier.typed(props)
 end
 
+local Comic = require(script.Parent.Parent.Comic)
+local ResultPage = require(script.Parent.ResultPage)
+
 local OfHud = {}
 
 -- Plays a HUD sound when the client gave a player.
@@ -97,6 +94,9 @@ OfHud.__index = OfHud
 export type Actions = {
 	-- In-match boosts (2026-11-23): use a credit, else prompt the product.
 	useBoost: ((which: string, tile: number?) -> ())?,
+	-- For the funnels: an offer to buy came up in the match; the ad button.
+	offered: (() -> ())?,
+	adShown: (() -> ())?,
 	-- A HUD sound by sound board key (Ui/OpenFront/SoundPicks).
 	sound: ((key: string) -> ())?,
 	cancelAttack: (attackID: string) -> (),
@@ -133,15 +133,19 @@ local NOTE_SECONDS = 8
 local DANGER_SECONDS = 14
 -- 2026-11-10 review: five wide slips covered the Atlantic and Europe, and a
 -- line that kept repeating stayed for minutes.
-local MAX_NOTES = 3
+local MAX_NOTES = 2
 local NOTE_LIFE = 20 -- seconds a repeating line may stay at most
 local SPAWN_SEGMENTS = 16 -- the deploying dial's ring
 local EXPAND_NOTE_TICKS = 150 -- how long EXPAND NOW waits for a first expansion (10 a second)
-local BAR_W = 1910
-local BAR_H = 144
-local TOP_H = 126 -- the top bar's panels
+-- In few groups (Bruno, 2026-12-24: "smaller and a bit more organized"): one
+-- line along the top, one along the foot, a picture on every part instead of
+-- headings. HUD_MAX brings them back up where the screen has room: at 1 they
+-- were "way too small now".
+local BAR_W = 1650
+local BAR_H = 92
+local TOP_H = 54 -- the top line's panels
 -- How far the HUD may grow on wide screens (Bruno, 2026-10-27: roomier).
-local HUD_MAX = 1.2
+local HUD_MAX = 1.33
 -- How big a phone's match HUD is drawn (Bruno, 2026-10-27: smaller, for
 -- more map).
 local PHONE_HUD = 0.8
@@ -172,8 +176,9 @@ end
 -- A card over the map (notes, the hover card): a dark panel, edged.
 local function paper(props: { [string]: any }): ImageLabel
 	local p = Kit.new("ImageLabel", Dossier.merge({ BackgroundColor3 = HudStyle.BG, BorderSizePixel = 0, Image = "" }, props)) :: ImageLabel
-	Kit.corner(12).Parent = p
-	Kit.stroke(HudStyle.EDGE, 2, 0).Parent = p
+	Kit.corner(6).Parent = p
+	Kit.stroke(HudStyle.EDGE, 3, 0).Parent = p
+	HudStyle.shadow(p, 4)
 	return p
 end
 
@@ -231,6 +236,8 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 	self.musicIcon = iconButton("music", 1, "Music", actions.toggleMusic, "#22343F")
 	self.musicSlash = Kit.slash(self.musicIcon)
 	iconButton("question", 2, "How to play (H)", actions.openHowToPlay, "#2E5A36")
+	-- (music, how to play and the leaderboard are in Settings and the rank
+	-- plate; their keys still work)
 	self.boardIcon = iconButton("leaderboard", 3, "Leaderboard (Tab)", function()
 		self:_setBoardOpen(not self.boardOpen)
 	end, "#5A4612")
@@ -238,80 +245,78 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 	iconButton("settings", 5, "Settings", actions.openSettings, "#264B78")
 	self.pauseButton = iconButton("pause", 6, "Pause", function()
 		actions.togglePause(not state.paused)
-	end, "#5FC46F", "#2F7A3C")
+	end, "#17A34A", "#17A34A")
 	iconButton("exit", 7, "Leave the match", function()
 		self:_confirmLeave()
-	end, "#E0483C", "#8E1C15")
+	end, "#F2261E", "#F2261E")
+	self.musicIcon.Visible, self.boardIcon.Visible = false, false
+	for _, b in icons:GetChildren() do
+		local painted = ({ globe = "globe", settings = "gear" } :: { [string]: string })[b.Name]
+		if b.Name == "question" then
+			(b :: GuiObject).Visible = false
+		elseif painted then
+			(b:FindFirstChild("Icon") :: ImageLabel).Visible = false
+			Comic.pic(painted, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(36, 36), Parent = b })
+		end
+	end
 	hold(root.Changed.Event:Connect(function()
 		icons.Position = UDim2.fromOffset(root.topLeft, 12)
 	end))
 
 	-- Top centre: protection or clock, and world control -----------------------------
-	-- Two dark panels under washed headers: the clock (green while you're
-	-- protected) and the race to the goal (gold).
-	local top = Kit.new("Frame", { Name = "TopBar", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 6), Size = UDim2.fromOffset(0, TOP_H), AutomaticSize = Enum.AutomaticSize.X, Parent = match })
+	-- One line: the time; the race to the goal (you, the bar, whoever leads,
+	-- the goal); and what the wonders and the night add (ExtrasOverlay).
+	local top = Kit.new("Frame", { Name = "TopBar", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 10), Size = UDim2.fromOffset(0, TOP_H), AutomaticSize = Enum.AutomaticSize.X, Parent = match })
 	self.top = top
-	Kit.list(Enum.FillDirection.Horizontal, 11, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center).Parent = top
-	local inset = HudStyle.panel("Frame", { Name = "Clock", Size = UDim2.fromOffset(150, TOP_H), LayoutOrder = 1, Parent = top }, RADIUS)
-	local clockHead = HudStyle.header(inset, HEAD + 3, W.green, RADIUS, "PROTECTED", "shield", 17)
-	self.clockHead = clockHead
-	self.clockIcon = clockHead:FindFirstChild("Icon") :: ImageLabel
-	self.clockCaption = clockHead:FindFirstChild("Caption") :: TextLabel
-	self.clockText = Kit.label({ Name = "Time", Text = "0:00", FontFace = F.stencil, TextSize = 49, TextColor3 = GOOD_LIGHT, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, math.round((HEAD + 3 + TOP_H) / 2)), Parent = inset })
+	Kit.list(Enum.FillDirection.Horizontal, 14, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center).Parent = top
+	local inset = HudStyle.panel("Frame", { Name = "Clock", Size = UDim2.fromOffset(124, TOP_H), LayoutOrder = 1, Parent = top }, RADIUS)
+	self.clockHead = nil
+	self.clockIcon = Kit.glyph("clock", { Name = "Icon", ImageColor3 = INK, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 12, 0.5, 0), Size = UDim2.fromOffset(28, 28), Parent = inset })
+	self.clockCaption = Kit.label({ Text = "", Parent = nil })
+	self.clockText = Kit.label({ Name = "Time", Text = "0:00", FontFace = F.stencil, TextSize = 34, TextColor3 = GOOD_LIGHT, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 48, 0.5, 0), Parent = inset })
 	self.clockInset = inset
-	local world = HudStyle.panel("Frame", { Name = "World", Size = UDim2.fromOffset(500, TOP_H), LayoutOrder = 2, Parent = top }, RADIUS)
-	local worldHead = HudStyle.header(world, HEAD + 3, W.gold, RADIUS, "WORLD CONTROL", "globe", 17)
-	local goal = Kit.new("Frame", { Name = "Goal", BackgroundColor3 = HudStyle.GOLD_TOP, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -9, 0.5, 0), Size = UDim2.fromOffset(96, 25), ZIndex = 2, Parent = worldHead })
-	Kit.corner(7).Parent = goal
-	self.goalText = Kit.label({ Text = "GOAL 80%", FontFace = F.stencil, TextSize = 16, TextColor3 = HudStyle.BROWN, AutomaticSize = Enum.AutomaticSize.None, Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 2, Parent = goal })
-	-- The race bar (Bruno, 2026-10-27: bigger, more noticeable): your share
-	-- fills it in your colour, the leader's share is the paler fill behind
-	-- with a tick at its end, and the goal is a bold gold line.
-	local race = Kit.new("Frame", { Name = "Race", BackgroundColor3 = INSET, BorderSizePixel = 0, Position = UDim2.fromOffset(17, HEAD + 17), Size = UDim2.new(1, -34, 0, 17), Parent = world })
-	Kit.corner(9).Parent = race
-	self.leaderFill = Kit.new("Frame", { BackgroundColor3 = Color3.fromHex("#DCDCDC"), BackgroundTransparency = 0.7, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = race })
-	Kit.corner(9).Parent = self.leaderFill
+	local world = HudStyle.panel("Frame", { Name = "World", Size = UDim2.fromOffset(610, TOP_H), LayoutOrder = 2, Parent = top }, RADIUS)
+	local mid = TOP_H / 2
+	self.mySwatch = Kit.new("Frame", { BackgroundColor3 = C.red, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(14, mid), Size = UDim2.fromOffset(20, 20), Parent = world })
+	Kit.stroke(HudStyle.EDGE, 2, 0).Parent = self.mySwatch
+	self.myShare = Kit.label({ Text = "You 0%", FontFace = F.stencil, TextSize = 23, TextColor3 = INK, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(42, mid), Parent = world })
+	-- Your share fills the bar in your colour, the leader's is the paler fill
+	-- behind with a tick at its end, and the goal is a bold line.
+	local race = Kit.new("Frame", { Name = "Race", BackgroundColor3 = INSET, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(152, mid), Size = UDim2.fromOffset(230, 18), Parent = world })
+	Kit.stroke(HudStyle.EDGE, 2.5, 0).Parent = race
+	self.leaderFill = Kit.new("Frame", { BackgroundColor3 = Color3.fromHex("#8D8876"), BackgroundTransparency = 0.35, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = race })
 	self.myFill = Kit.new("Frame", { BackgroundColor3 = C.red, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), ZIndex = 2, Parent = race })
-	Kit.corner(9).Parent = self.myFill
-	self.leaderTick = Kit.new("Frame", { BackgroundColor3 = HudStyle.TEXT, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(0, 4, 1, 8), ZIndex = 3, Parent = race })
-	Kit.stroke(HudStyle.EDGE, 1, 0).Parent = self.leaderTick
-	self.goalMark = Kit.new("Frame", { BackgroundColor3 = HudStyle.GOLD, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.8, 0.5), Size = UDim2.new(0, 4, 1, 12), ZIndex = 4, Parent = race })
-	Kit.corner(2).Parent = self.goalMark
-	-- Under the bar: you on the left, the leader on the right.
-	local rowY = TOP_H - 33
-	self.mySwatch = Kit.new("Frame", { BackgroundColor3 = C.red, BorderSizePixel = 0, Position = UDim2.fromOffset(17, rowY + 3), Size = UDim2.fromOffset(16, 16), Parent = world })
-	Kit.corner(4).Parent = self.mySwatch
-	self.myShare = Kit.label({ Text = "You 0%", FontFace = F.bodyBold, TextSize = 19, TextColor3 = INK, Position = UDim2.fromOffset(41, rowY), Size = UDim2.fromOffset(0, 22), AutomaticSize = Enum.AutomaticSize.X, Parent = world })
-	local leaderRow = Kit.new("Frame", { Name = "Leader", BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -17, 0, rowY), Size = UDim2.fromOffset(300, 22), Parent = world })
-	Kit.list(Enum.FillDirection.Horizontal, 7, Enum.HorizontalAlignment.Right, Enum.VerticalAlignment.Center).Parent = leaderRow
-	self.leaderCrown = Kit.glyph("crown", { ImageColor3 = GOLD_INK, Size = UDim2.fromOffset(19, 19), LayoutOrder = 1, Parent = leaderRow })
-	self.leaderSwatch = Kit.new("Frame", { BackgroundColor3 = C.fgMuted, BorderSizePixel = 0, Size = UDim2.fromOffset(16, 16), LayoutOrder = 2, Parent = leaderRow })
-	Kit.corner(4).Parent = self.leaderSwatch
-	self.leaderShare = Kit.label({ Text = "", FontFace = F.bodyBold, TextSize = 19, TextColor3 = Color3.fromHex("#D8D2C0"), TextTruncate = Enum.TextTruncate.AtEnd, LayoutOrder = 3, Parent = leaderRow })
-	Kit.new("UISizeConstraint", { MaxSize = Vector2.new(250, 24), Parent = self.leaderShare })
+	self.leaderTick = Kit.new("Frame", { BackgroundColor3 = HudStyle.TEXT, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(0, 4, 1, 6), ZIndex = 3, Parent = race })
+	self.goalMark = Kit.new("Frame", { BackgroundColor3 = HudStyle.BAD, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.8, 0.5), Size = UDim2.new(0, 5, 1, 10), ZIndex = 4, Parent = race })
+	self.goalText = Kit.label({ Text = "GOAL 80%", FontFace = F.stencil, TextSize = 19, TextColor3 = HudStyle.BAD, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(392, mid), Parent = world })
+	local leaderRow = Kit.new("Frame", { Name = "Leader", BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0, mid), Size = UDim2.fromOffset(126, 26), ClipsDescendants = true, Parent = world })
+	Kit.list(Enum.FillDirection.Horizontal, 5, Enum.HorizontalAlignment.Right, Enum.VerticalAlignment.Center).Parent = leaderRow
+	self.leaderCrown = Comic.pic("crown", { Size = UDim2.fromOffset(26, 26), LayoutOrder = 1, Parent = leaderRow })
+	self.leaderSwatch = Kit.new("Frame", { BackgroundColor3 = C.fgMuted, BorderSizePixel = 0, Size = UDim2.fromOffset(18, 18), LayoutOrder = 2, Parent = leaderRow })
+	Kit.stroke(HudStyle.EDGE, 2, 0).Parent = self.leaderSwatch
+	self.leaderShare = Kit.label({ Text = "", FontFace = F.stencil, TextSize = 21, TextColor3 = INK, LayoutOrder = 3, Parent = leaderRow })
 
 	-- Spawn prompt (replaces the top bar until you spawn) ----------------------------
 	-- The deploying card (Bruno, 2026-10-28, mockup B): a green-washed panel
 	-- with the dark dial, its red ring draining with the seconds left.
-	local spawn = HudStyle.panel("Frame", { Name = "SpawnPrompt", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.fromOffset(0, 112), AutomaticSize = Enum.AutomaticSize.X, Visible = false, Parent = match }, RADIUS)
-	HudStyle.wash(spawn, W.green, 0.05, 0.6, { { 0.45, 0.12 } })
-	Kit.padding(12, 22).Parent = spawn
+	local spawn = HudStyle.panel("Frame", { Name = "SpawnPrompt", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.fromOffset(0, 80), AutomaticSize = Enum.AutomaticSize.X, Visible = false, Parent = match }, RADIUS)
+	Kit.padding(9, 16).Parent = spawn
 	Kit.list(Enum.FillDirection.Horizontal, 16, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center).Parent = spawn
-	local words = Kit.new("Frame", { Name = "Words", BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 88), AutomaticSize = Enum.AutomaticSize.X, LayoutOrder = 1, Parent = spawn })
+	local words = Kit.new("Frame", { Name = "Words", BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 62), AutomaticSize = Enum.AutomaticSize.X, LayoutOrder = 1, Parent = spawn })
 	Kit.list(Enum.FillDirection.Vertical, 2, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center).Parent = words
-	self.spawnTitle = stencil({ Text = "CHOOSE YOUR STARTING LOCATION", TextSize = 28, LayoutOrder = 1, Parent = words })
-	self.spawnText = typed({ Text = `{if Kit.touch() then "Tap" else "Click"} any unclaimed land to place your capital.`, TextColor3 = Color3.fromHex("#D6EBD9"), TextSize = 19, LayoutOrder = 2, Parent = words })
-	local dial = Kit.new("Frame", { Name = "Dial", BackgroundColor3 = HudStyle.BG, BorderSizePixel = 0, Size = UDim2.fromOffset(88, 88), LayoutOrder = 2, Parent = spawn })
+	self.spawnTitle = stencil({ Text = "PICK WHERE TO START", TextSize = 28, LayoutOrder = 1, Parent = words })
+	self.spawnText = typed({ Text = `{if Kit.touch() then "Tap" else "Click"} any free land.`, TextColor3 = INK, TextSize = 19, LayoutOrder = 2, Parent = words })
+	local dial = Kit.new("Frame", { Name = "Dial", BackgroundColor3 = HudStyle.BG, BorderSizePixel = 0, Size = UDim2.fromOffset(62, 62), LayoutOrder = 2, Parent = spawn })
 	Kit.corner(14).Parent = dial
 	Kit.stroke(HudStyle.EDGE, 3, 0).Parent = dial
 	self.spawnRing = {}
 	for i = 1, SPAWN_SEGMENTS do
 		local a = (i - 1) / SPAWN_SEGMENTS * 2 * math.pi
-		local seg = Kit.new("Frame", { BackgroundColor3 = RED, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 31 * math.sin(a), 0.5, -31 * math.cos(a)), Size = UDim2.fromOffset(5, 13), Rotation = math.deg(a), Parent = dial })
+		local seg = Kit.new("Frame", { BackgroundColor3 = RED, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 23 * math.sin(a), 0.5, -23 * math.cos(a)), Size = UDim2.fromOffset(4, 8), Rotation = math.deg(a), Parent = dial })
 		Kit.corner(2).Parent = seg
 		self.spawnRing[i] = seg
 	end
-	self.spawnCount = stencil({ Text = "", TextSize = 34, TextColor3 = GOOD_LIGHT, AutomaticSize = Enum.AutomaticSize.None, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 40), TextXAlignment = Enum.TextXAlignment.Center, Parent = dial })
+	self.spawnCount = stencil({ Text = "", TextSize = 26, TextColor3 = GOOD_LIGHT, AutomaticSize = Enum.AutomaticSize.None, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 40), TextXAlignment = Enum.TextXAlignment.Center, Parent = dial })
 	self.spawnDial = dial
 	self.spawn = spawn
 
@@ -322,7 +327,7 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 	Kit.padding(11, 26).Parent = pausedNote
 	Kit.list(Enum.FillDirection.Vertical, 2, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center).Parent = pausedNote
 	stencil({ Text = "PAUSED", TextSize = 22, LayoutOrder = 1, Parent = pausedNote })
-	typed({ Text = `{if Kit.touch() then "Tap" else "Click"} the play button to resume.`, TextColor3 = Color3.fromHex("#D7E3F2"), TextSize = 19, LayoutOrder = 2, Parent = pausedNote })
+	typed({ Text = `{if Kit.touch() then "Tap" else "Click"} the play button to resume.`, TextColor3 = INK, TextSize = 19, LayoutOrder = 2, Parent = pausedNote })
 	self.pausedNote = pausedNote
 
 	-- EXPAND NOW (Bruno, 2026-11-25: keep OpenFront's rule, teach it). Land
@@ -331,12 +336,11 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 	-- seconds; its first attack then loses it all. So the first seconds after
 	-- deploying ask for an expansion. It goes once your land grows, after
 	-- EXPAND_NOTE_TICKS, or while the tutorial's card has the spot.
-	local expandNote = HudStyle.panel("Frame", { Name = "ExpandNote", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 160), Size = UDim2.fromOffset(0, 70), AutomaticSize = Enum.AutomaticSize.X, Visible = false, Parent = match }, 14)
-	HudStyle.wash(expandNote, W.green, 0, 0.75, { { 0.35, 0 } })
-	Kit.padding(11, 26).Parent = expandNote
+	local expandNote = HudStyle.panel("Frame", { Name = "ExpandNote", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 160), Size = UDim2.fromOffset(0, 60), AutomaticSize = Enum.AutomaticSize.X, Visible = false, Parent = match }, 14)
+	Kit.padding(7, 16).Parent = expandNote
 	Kit.list(Enum.FillDirection.Vertical, 2, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center).Parent = expandNote
 	stencil({ Text = "EXPAND NOW", TextSize = 22, LayoutOrder = 1, Parent = expandNote })
-	typed({ Text = `{if Kit.touch() then "Tap" else "Click"} empty land next to you before tribes box you in.`, TextColor3 = Color3.fromHex("#D6EBD9"), TextSize = 19, LayoutOrder = 2, Parent = expandNote })
+	typed({ Text = `{if Kit.touch() then "Tap" else "Click"} the empty land next to you.`, TextColor3 = INK, TextSize = 19, LayoutOrder = 2, Parent = expandNote })
 	self.expandNote = expandNote
 	self.expandFrom = nil :: number? -- your land when the match started
 	self.expandDone = false
@@ -379,75 +383,65 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 	local hover = paper({ Name = "Hover", AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -20, 1, -196), Size = UDim2.fromOffset(320, 0), AutomaticSize = Enum.AutomaticSize.Y, Visible = false, Parent = match })
 	Kit.padding(12, 16).Parent = hover
 	Kit.list(Enum.FillDirection.Vertical, 6).Parent = hover
-	self.hoverTitle = stencil({ Text = "", RichText = true, TextSize = 24, LayoutOrder = 1, Parent = hover })
+	self.hoverTitle = stencil({ Text = "", RichText = true, TextSize = 22, TextWrapped = true, AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.new(1, 0, 0, 0), LayoutOrder = 1, Parent = hover })
 	local actRow = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 22), LayoutOrder = 2, Parent = hover })
 	self.hoverIcon = Kit.glyph("sword", { ImageColor3 = GOOD, Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(0, 2), Parent = actRow })
 	self.hoverAction = stencil({ Text = "", TextSize = 21, TextColor3 = GOOD, Position = UDim2.fromOffset(26, 0), Parent = actRow })
 	self.hoverActionRow = actRow
 	self.hover = hover
 
-	-- The command bar: a row of dark panels, each under a washed header -----------------
-	-- (the mock-up's bar at the canvas's 1910 wide: you, troops, attack, gold,
-	-- the build slots and SHOP).
-	local bar = Kit.new("Frame", { Name = "CommandBar", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Size = UDim2.fromOffset(BAR_W, BAR_H), Parent = match })
+	-- The command line: your army, your gold, how much a tap sends, what to
+	-- build, and SHOP ------------------------------------------------------------------
+	local bar = Kit.new("Frame", { Name = "CommandBar", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -8), Size = UDim2.fromOffset(BAR_W, BAR_H), Parent = match })
 	self.bar = bar
-	local BODY_Y = HEAD + (BAR_H - HEAD) / 2 -- the middle of a panel's body
-	local function section(name: string, x: number, w: number, wash: Color3, title: string, icon: string?): (Frame, Frame)
+	local function section(name: string, x: number, w: number, pic: string): Frame
 		local p = HudStyle.panel("Frame", { Name = name, Position = UDim2.fromOffset(x, 0), Size = UDim2.fromOffset(w, BAR_H), Parent = bar }, RADIUS)
-		return p, HudStyle.header(p, HEAD, wash, RADIUS, title, icon, 17)
+		Comic.pic(pic, { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.fromOffset(60, 60), Parent = p })
+		return p
 	end
-	-- You
-	local you = section("You", 0, 197, W.yellow, "YOUR NATION")
-	self.swatch = Kit.new("Frame", { BackgroundColor3 = C.red, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(16, BODY_Y), Size = UDim2.fromOffset(46, 46), Parent = you })
-	Kit.corner(11).Parent = self.swatch
-	Kit.stroke(Color3.new(0, 0, 0), 2, 0.75).Parent = self.swatch
-	self.nameText = stencil({ Text = "", TextSize = 28, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset(74, BODY_Y + 6), Size = UDim2.fromOffset(112, 36), AutomaticSize = Enum.AutomaticSize.None, TextTruncate = Enum.TextTruncate.AtEnd, Parent = you })
-	self.worldText = Kit.label({ Text = "", FontFace = F.bodyBold, TextSize = 16, TextColor3 = INK_SOFT, Position = UDim2.fromOffset(75, BODY_Y + 5), Parent = you })
-	-- Troops
-	local troops, troopsHead = section("Troops", 208, 260, W.green, "TROOPS")
-	self.rateText = HudStyle.headerRight(troopsHead, "+0/s", Color3.fromHex("#D6FFDB"), 17)
-	self.troopsText = stencil({ Text = "", RichText = true, TextSize = 43, Position = UDim2.fromOffset(17, HEAD + 10), Parent = troops })
-	local troopTrack = Kit.new("Frame", { BackgroundColor3 = INSET, BorderSizePixel = 0, Position = UDim2.new(0, 17, 1, -25), Size = UDim2.new(1, -34, 0, 11), Parent = troops })
-	Kit.corner(6).Parent = troopTrack
-	self.troopFill = Kit.new("Frame", { BackgroundColor3 = Color3.fromHex("#E8547A"), BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = troopTrack })
-	Kit.corner(6).Parent = self.troopFill
-	-- Attack share
-	local attack, attackHead = section("Attack", 479, 323, W.red, "ATTACK", "sword")
-	self.sendsText = HudStyle.headerRight(attackHead, "", INK, 18, F.bodyBold)
+	-- (your name and colour are on the map and in the leaderboard)
+	self.nameText = stencil({ Parent = nil })
+	self.worldText = stencil({ Parent = nil })
+	self.swatch = Kit.new("Frame")
+	local troops = section("Troops", 0, 262, "helmet")
+	self.troopsText = stencil({ Text = "", RichText = true, TextSize = 34, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(76, 27), Parent = troops })
+	local troopTrack = Kit.new("Frame", { BackgroundColor3 = INSET, BorderSizePixel = 0, Position = UDim2.fromOffset(78, 46), Size = UDim2.fromOffset(170, 14), Parent = troops })
+	Kit.stroke(HudStyle.EDGE, 2, 0).Parent = troopTrack
+	self.troopFill = Kit.new("Frame", { BackgroundColor3 = W.green, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = troopTrack })
+	self.rateText = Kit.label({ Text = "+0/s", FontFace = F.bodyBold, TextSize = 16, TextColor3 = GOOD, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(78, 75), Parent = troops })
+	local gold = section("Gold", 274, 196, "coin")
+	self.goldText = stencil({ Text = "0", TextSize = 34, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(76, 35), Parent = gold })
+	self.goldRate = Kit.label({ Text = "", FontFace = F.bodyBold, TextSize = 16, TextColor3 = GOOD, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(78, 65), Parent = gold })
+	-- How much of your army a tap sends.
+	local attack = section("Attack", 482, 352, "swords")
+	self.sendsText = Kit.label({ Name = "Sends", Text = "", FontFace = F.bodyBold, TextSize = 16, TextColor3 = INK_SOFT, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(78, 76), Parent = attack })
 	self.ratioText = stencil({ Text = "20%", TextSize = 19, Visible = false, Parent = attack })
 	self.ratioChips = {} :: { [number]: any }
 	self.ratioSet = {} :: { [number]: (boolean) -> () }
-	local CHIP_W, CHIP_GAP = 54, 6
-	local chipsLeft = (323 - (#CHIPS * CHIP_W + (#CHIPS - 1) * CHIP_GAP)) / 2
+	local CHIP_W, CHIP_GAP = 49, 5
 	for i, r in CHIPS do
-		local chip, set = HudStyle.chip(attack, `{math.floor(r * 100 + 0.5)}%`, 20, false, { Name = `Share{i}`, Position = UDim2.fromOffset(chipsLeft + CHIP_W / 2 + (i - 1) * (CHIP_W + CHIP_GAP), BODY_Y), Size = UDim2.fromOffset(CHIP_W, 51), Parent = attack })
+		local chip, set = HudStyle.chip(attack, `{math.floor(r * 100 + 0.5)}%`, 18, false, { Name = `Share{i}`, Position = UDim2.fromOffset(76 + CHIP_W / 2 + (i - 1) * (CHIP_W + CHIP_GAP), 35), Size = UDim2.fromOffset(CHIP_W, 46), Parent = attack }, W.red)
 		local function pick()
 			cue(self, "ui.slider")
 			self:setRatio(r)
 		end
 		chip.Activated:Connect(pick)
-		-- A taller tap area; side by side they touch, 60 apart (audit F12).
+		-- A taller tap area; side by side they touch (audit F12).
 		Dossier.hitPad(chip, pick, CHIP_W + CHIP_GAP, nil)
 		self.ratioChips[r] = chip
 		self.ratioSet[r] = set
 	end
-	-- Gold
-	local gold, goldHead = section("Gold", 813, 191, W.gold, "GOLD")
-	self.goldRate = HudStyle.headerRight(goldHead, "", Color3.fromHex("#FFF3C4"), 17)
-	Kit.glyph("gold", { ImageColor3 = HudStyle.GOLD_BOTTOM, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(17, BODY_Y), Size = UDim2.fromOffset(34, 34), Parent = gold })
-	self.goldText = stencil({ Text = "0", TextSize = 43, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(58, BODY_Y), Parent = gold })
 	-- Build slots (OfActions fills them, SlotH and SlotsW tall and wide).
-	local build, buildHead = section("Build", 1015, 773, W.blue, "BUILD")
-	HudStyle.headerRight(buildHead, "Keys 1 to 0", Color3.fromHex("#DDE9F7"), 16, F.bodyBold)
-	self.slotsHost = Kit.new("Frame", { Name = "Slots", BackgroundTransparency = 1, Position = UDim2.fromOffset(9, HEAD + 7), Size = UDim2.new(1, -18, 0, BAR_H - HEAD - 16), Parent = build })
-	self.slotsHost:SetAttribute("SlotH", BAR_H - HEAD - 16)
-	self.slotsHost:SetAttribute("SlotsW", 773 - 18)
-	-- SHOP: the gold plate at the bar's right end.
-	local shop = HudStyle.goldPlate({ Name = "Shop", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(1799 + 111 / 2, BAR_H / 2), Size = UDim2.fromOffset(111, BAR_H), Parent = bar }, RADIUS)
-	Kit.glyph("lock", { ImageColor3 = HudStyle.BROWN, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 34), Size = UDim2.fromOffset(32, 32), Parent = shop })
-	Kit.label({ Text = "SHOP", FontFace = F.stencil, TextSize = 23, TextColor3 = HudStyle.BROWN, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 74), Parent = shop })
+	local build = HudStyle.panel("Frame", { Name = "Build", Position = UDim2.fromOffset(846, 0), Size = UDim2.fromOffset(694, BAR_H), Parent = bar }, RADIUS)
+	self.slotsHost = Kit.new("Frame", { Name = "Slots", BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 7), Size = UDim2.new(1, -16, 1, -14), Parent = build })
+	self.slotsHost:SetAttribute("SlotH", BAR_H - 14)
+	self.slotsHost:SetAttribute("SlotsW", 694 - 16)
+	-- SHOP: the yellow button at the end.
+	local shop = HudStyle.goldPlate({ Name = "Shop", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(1552 + 98 / 2, BAR_H / 2), Size = UDim2.fromOffset(98, BAR_H), Parent = bar }, RADIUS)
+	Comic.pic("crate_open", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 5), Size = UDim2.fromOffset(56, 56), Parent = shop })
+	Kit.label({ Text = "SHOP", FontFace = F.stencil, TextSize = 25, TextColor3 = HudStyle.BROWN, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -5), Parent = shop })
 	Dossier.clicky(shop, 1.05)
-	self.shopBadge = stencil({ Text = "", TextSize = 14, TextColor3 = HudStyle.TEXT, BackgroundColor3 = Color3.fromHex("#D8342B"), BackgroundTransparency = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -4, 0, 4), Visible = false, Parent = shop })
+	self.shopBadge = stencil({ Text = "", TextSize = 14, TextColor3 = C.sheet, BackgroundColor3 = W.red, BackgroundTransparency = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -4, 0, 4), Visible = false, Parent = shop })
 	Kit.new("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = self.shopBadge })
 	Kit.padding(2, 6).Parent = self.shopBadge
 	shop.Activated:Connect(function()
@@ -458,11 +452,11 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 
 	-- Reinforcements (Conquest's Arsenal): a green-washed button standing on
 	-- the bar's right end (a child of the bar, so it scales with it).
-	local reinforce = HudStyle.panel("ImageButton", { Name = "Reinforce", Image = "", AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -118, 0, -7), Size = UDim2.fromOffset(332, 57), Visible = false, Parent = bar }, 14)
+	local reinforce = HudStyle.panel("ImageButton", { Name = "Reinforce", Image = "", AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -110, 0, -14), Size = UDim2.fromOffset(300, 50), Visible = false, Parent = bar }, 14)
 	HudStyle.wash(reinforce, W.green, 0, 0.75)
 	local rRow = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = reinforce })
 	Kit.list(Enum.FillDirection.Horizontal, 10, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = rRow
-	Kit.glyph("troops", { ImageColor3 = Color3.fromHex("#A3D2AB"), Size = UDim2.fromOffset(26, 26), LayoutOrder = 1, Parent = rRow })
+	Comic.pic("reinforce", { Size = UDim2.fromOffset(42, 42), LayoutOrder = 1, Parent = rRow })
 	self.reinforceText = stencil({ Text = "", RichText = true, TextSize = 21, LayoutOrder = 2, Parent = rRow })
 	Dossier.clicky(reinforce, 1.04)
 	reinforce.Activated:Connect(function()
@@ -485,9 +479,18 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 	-- bars, the leaderboard and the hover card grow into the spare room, up
 	-- to HUD_MAX; on narrower ones they shrink to fit.
 	local scales = {}
-	for _, target in { top, bar, right } do
+	local topScale = Kit.new("UIScale", { Parent = top }) :: UIScale
+	for _, target in { bar, right } do
 		table.insert(scales, Kit.new("UIScale", { Parent = target }))
 	end
+	if not root.compact then
+		-- (a phone sizes these itself)
+		for _, target in { icons, hover, spawn, pausedNote, expandNote } do
+			table.insert(scales, Kit.new("UIScale", { Parent = target }))
+		end
+	end
+	local topList = top:FindFirstChildOfClass("UIListLayout") :: UIListLayout
+	local iconList = icons:FindFirstChildOfClass("UIListLayout") :: UIListLayout
 	local function fit()
 		local s = root.scale.Scale
 		local cam = workspace.CurrentCamera
@@ -497,215 +500,85 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 		for _, u in scales do
 			u.Scale = k
 		end
+		-- The top line, centred, stays clear of the icons on its left.
+		local kTop = k
+		if not root.compact and s > 0 then
+			local wide = topList.AbsoluteContentSize.X / (s * math.max(topScale.Scale, 0.01))
+			local used = root.topLeft + iconList.AbsoluteContentSize.X / s
+			if wide > 0 then
+				kTop = math.clamp((avail / 2 - used - 14) * 2 / wide, 0.7, k)
+			end
+		end
+		if math.abs(topScale.Scale - kTop) > 0.004 then
+			topScale.Scale = kTop
+		end
 		self.hudScale = k
 		if not root.compact then
-			hover.Position = UDim2.new(1, -20, 1, -math.round(BAR_H * k + 80))
-			pausedNote.Position = UDim2.new(0.5, 0, 0, math.round(6 + TOP_H * k + 12))
+			-- (over the bar and the troops offer standing on it)
+			hover.Position = UDim2.new(1, -20, 1, -math.round((BAR_H + 14 + 50 + 14) * k + 8))
+			pausedNote.Position = UDim2.new(0.5, 0, 0, math.round(10 + TOP_H * kTop + 12))
 			expandNote.Position = pausedNote.Position
 			-- OfActions keeps its cards above the bar and its build banner under
 			-- the top rail from these (2026-11-10 review).
-			match:SetAttribute("BarTop", math.round(6 + BAR_H * k))
-			match:SetAttribute("RailBottom", math.round(6 + TOP_H * k))
+			match:SetAttribute("BarTop", math.round(8 + BAR_H * k))
+			match:SetAttribute("RailBottom", math.round(10 + TOP_H * kTop))
 		end
 	end
 	hold(root.Changed.Event:Connect(fit))
+	-- (the night and wonders join the line later: ExtrasOverlay)
+	hold(topList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(fit))
+	hold(iconList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(fit))
 	fit()
 
-	-- Win / death card: RoWorld's result screen in our dossier style ------------------------
-	-- (Bruno, 2026-11-03; ResultModel has the words). A folder over the
-	-- dimmed map: the kicker and verdict on a torn strip with the rubber stamp
-	-- thumping on, the line under it, four paper tags (peak land, max troops,
-	-- nations eliminated, match time), the Stars this match paid counting up
-	-- beside PLAY AGAIN, the next Arsenal unlock and 2x Stars, then EXIT and a
-	-- Keep playing link.
-	local CARD_W, CARD_H = 760, 700
-	self.cardW = CARD_W
-	local win = Kit.new("Frame", { Name = "Result", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Visible = false, ZIndex = 20, Parent = match })
-	Kit.new("TextButton", { Name = "Dim", Text = "", AutoButtonColor = false, BackgroundColor3 = C.desk, BackgroundTransparency = 0.45, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), Parent = win })
-	local card = Kit.new("Frame", { Name = "Card", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(CARD_W, CARD_H), Parent = win })
-	-- A moment worth a big card, as big as the screen's height allows: sized
-	-- when it opens (_fitResult), since a phone may have started upright.
-	self.winScale = Kit.new("UIScale", { Scale = 1.1, Parent = card }) :: UIScale
-	self.winCardH = CARD_H
-	Dossier.cardArt("ImageLabel", "folder_card", { Name = "Folder", Position = UDim2.fromOffset(0, 40), Size = UDim2.fromOffset(CARD_W, CARD_H - 40), Parent = card })
-	Dossier.art("paperclip", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(18, 170), Size = UDim2.fromOffset(20, 66), Parent = card })
-	local verdict = Dossier.sheet("ImageLabel", "header_paper", "tex_paper", C.sheet, { Name = "Verdict", Position = UDim2.fromOffset(30, 0), Size = UDim2.fromOffset(700, 150), Rotation = -0.8, Parent = card })
-	self.winKicker = paperTyped({ Text = "", TextSize = 20, TextColor3 = PAPER_INK, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.25), Parent = verdict })
-	-- (10 higher than at first, off the strip's torn edge: Bruno, 2026-11-11.)
-	self.winText = paperStencil({ Text = "", TextSize = 84, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.63, -10), Parent = verdict })
-	Dossier.art("star_stamp", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(660, 520), Size = UDim2.fromOffset(160, 160), ImageTransparency = 0.78, Rotation = -12, Parent = card })
-	-- The rubber stamp (its text and colour per verdict), and its thump.
-	local stamp = Kit.new("Frame", { Name = "Stamp", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(628, 112), Size = UDim2.fromOffset(0, 58), AutomaticSize = Enum.AutomaticSize.X, Rotation = -7, ZIndex = 4, Parent = card })
-	local stampStroke = Kit.stroke(PAPER_RED, 4, 0.05)
-	stampStroke.Parent = stamp
-	Kit.padding(0, 12).Parent = stamp
-	self.stampText = paperStencil({ Text = "", TextSize = 34, TextColor3 = PAPER_RED, TextTransparency = 0.05, Size = UDim2.fromScale(0, 1), AutomaticSize = Enum.AutomaticSize.X, ZIndex = 4, Parent = stamp })
-	self.stampStroke = stampStroke
-	self.stampScale = Kit.new("UIScale", { Parent = stamp })
-	-- The line under the verdict ("Your team won with 80.0% of the land.").
-	self.subText = paperTyped({ Text = "", TextColor3 = PAPER_INK, TextSize = 24, AutomaticSize = Enum.AutomaticSize.None, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(CARD_W / 2, 200), Size = UDim2.fromOffset(680, 32), TextXAlignment = Enum.TextXAlignment.Center, Parent = card })
-	-- The four stat tags, pinned slightly askew.
-	self.statValues = {}
-	local STATS: { { any } } = {
-		{ "globe", "PEAK LAND", PAPER_GOLD, -1.2 },
-		{ "troops", "MAX TROOPS", Color3.fromHex("#2E6F8E"), 0.8 },
-		{ "skull", "NATIONS ELIMINATED", PAPER_RED, -0.6 },
-		{ "clock", "MATCH DURATION", Color3.fromHex("#5B4A8A"), 1.1 },
-	}
-	for i, spec in STATS do
-		local tag = Dossier.sheet("ImageLabel", "header_paper", "tex_paper", C.sheet, { Name = `Stat{i}`, Position = UDim2.fromOffset(36 + (i - 1) * 176, 232), Size = UDim2.fromOffset(160, 124), Rotation = spec[4], Parent = card })
-		Kit.glyph(spec[1], { ImageColor3 = spec[3], AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.24), Size = UDim2.fromOffset(30, 30), Parent = tag })
-		self.statValues[i] = paperStencil({ Name = "Value", Text = "", TextSize = 40, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.56), Parent = tag })
-		paperTyped({ Text = spec[2], TextSize = 13, TextColor3 = PAPER_INK, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.84), Parent = tag })
-	end
-	-- The Stars this match paid (when the server reports them): a gold
-	-- plate counting up; a press opens the Arsenal.
-	local starsPlate = Dossier.rivetPlate(card, "", 30, true, { Name = "Stars", Position = UDim2.fromOffset(170, 418), Size = UDim2.fromOffset(250, 76), Visible = false, Parent = card })
-	local starsRow = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = starsPlate })
-	Kit.list(Enum.FillDirection.Horizontal, 10, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = starsRow
-	Kit.glyph("star", { ImageColor3 = PAPER_INK, Size = UDim2.fromOffset(32, 32), LayoutOrder = 1, Parent = starsRow })
-	self.starsText = paperStencil({ Text = "", TextSize = 36, LayoutOrder = 2, Parent = starsRow })
-	starsPlate.Activated:Connect(function()
-		if actions.openShop then
-			actions.openShop()
-		end
-	end)
-	self.starsPlate = starsPlate
-	-- The Campaign Pass's XP from this match, under the stars (2026-11-23).
-	self.passLine = paperStencil({ Name = "PassXp", Text = "", TextSize = 18, TextColor3 = C.stamp, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(170, 467), Visible = false, Parent = card })
-	-- PLAY AGAIN, the card's main action (Bruno, 2026-11-12: 86% of new
-	-- players never started a second match): the same kind of match as this
-	-- one. Solo: a new one on this server (the pause menu's Restart); public:
-	-- the next public match of this kind (the server queues it from the hub).
-	local again = Dossier.plate(card, string.upper(Lang.t("win_modal.requeue")), { Name = "PlayAgain", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(520, 418), Size = UDim2.fromOffset(420, 80), Parent = card }, 36)
-	Dossier.clicky(again, 1.03)
-	-- Taped to the plate itself, so the tape grows and squashes with it.
-	for _, t in { { 44, -1 }, { 376, 1 } } do
-		Dossier.art("red_tape", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(t[1], 14), Size = UDim2.fromOffset(96, 26), Rotation = -40 * t[2], ScaleType = Enum.ScaleType.Stretch, ZIndex = 3, Parent = again })
-	end
-	again.Activated:Connect(function()
-		local solo = self.state.gameConfig.gameType == "Singleplayer"
-		if solo and actions.restartSolo then
-			self.win.Visible = false
-			actions.restartSolo()
-		elseif actions.playAgain then
-			actions.playAgain()
-		else
-			actions.backToMenu()
-		end
-	end)
-	self.winAgain = again
-	-- Under them, once the Stars are in: the next unlock and 2x Stars. They
-	-- say what is true; a press opens the Arsenal.
-	local function infoPlate(name: string, glyph: string, onPress: (() -> ())?): (ImageButton, TextLabel)
-		local p = Dossier.rivetPlate(card, "", 22, false, { Name = name, Position = UDim2.fromOffset(CARD_W / 2, 506), Size = UDim2.fromOffset(330, 58), Visible = false, Parent = card })
-		local row = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = p })
-		Kit.list(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = row
-		Kit.glyph(glyph, { ImageColor3 = PAPER_GOLD, Size = UDim2.fromOffset(24, 24), LayoutOrder = 1, Parent = row })
-		local label = paperStencil({ Text = "", TextSize = 22, LayoutOrder = 2, Parent = row })
-		p.Activated:Connect(function()
-			if onPress then
-				onPress()
-			elseif actions.openShop then
+	-- The end of the match (ResultPage): PLAY AGAIN is the same kind of match
+	-- as this one. Solo: a new one on this server; public: the next public
+	-- match of this kind (the server queues it from the hub).
+	self.result = ResultPage.new(match, {
+		again = function()
+			local solo = self.state.gameConfig.gameType == "Singleplayer"
+			if solo and actions.restartSolo then
+				self.result:hide()
+				actions.restartSolo()
+			elseif actions.playAgain then
+				actions.playAgain()
+			else
+				actions.backToMenu()
+			end
+		end,
+		menu = actions.backToMenu,
+		shop = function()
+			if actions.openShop then
 				actions.openShop()
 			end
-		end)
-		return p, label
-	end
-	-- Eliminated by an AI nation: take it over (the Arsenal's Takeover, 25 R$
-	-- a use; the server says whom, ClientState.arsenal.takeover).
-	-- Robux green with cream words and the Robux mark, like the menu's
-	-- Robux badges, under a gold edge that breathes: it stands apart from
-	-- the yellow PLAY AGAIN by colour, not size (Bruno, 2026-11-12).
-	local takeover = Kit.new("ImageButton", { Name = "Takeover", AutoButtonColor = false, BackgroundColor3 = Color3.fromHex("#3F9B4F"), BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(CARD_W / 2, 506), Size = UDim2.fromOffset(560, 66), Visible = false, Parent = card })
-	Kit.corner(6).Parent = takeover
-	local takeoverEdge = Kit.stroke(Color3.fromHex("#F2C84B"), 4, 0)
-	takeoverEdge.Parent = takeover
-	Kit.new("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.fromHex("#FFFFFF"), Color3.fromHex("#B9C9B5")), Parent = takeover })
-	local takeoverRow = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = takeover })
-	Kit.list(Enum.FillDirection.Horizontal, 10, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = takeoverRow
-	paperStencil({ Name = "Label", Text = "TAKE OVER", TextSize = 28, TextColor3 = C.sheet, LayoutOrder = 1, Parent = takeoverRow })
-	Kit.new("ImageLabel", { BackgroundTransparency = 1, Image = UiAssets.robux, Size = UDim2.fromOffset(28, 28), LayoutOrder = 2, Parent = takeoverRow })
-	self.takeoverPrice = paperStencil({ Name = "Price", Text = tostring(LivePrices.of("takeover")), TextSize = 28, TextColor3 = C.sheet, LayoutOrder = 3, Parent = takeoverRow })
-	Dossier.clicky(takeover, 1.03)
+		end,
+		locker = function()
+			self.result:setOffer("crate", nil)
+			if actions.openLocker then
+				actions.openLocker()
+			end
+		end,
+		takeover = function()
+			if actions.takeover then
+				actions.takeover()
+			end
+		end,
+		respawn = function()
+			if actions.useBoost then
+				actions.useBoost("secondSpawn")
+			end
+		end,
+		ad = function()
+			if actions.watchAd then
+				actions.watchAd()
+			end
+		end,
+	})
 	hold(LivePrices.Changed:Connect(function()
-		self.takeoverPrice.Text = tostring(LivePrices.of("takeover"))
+		self.offerSig = nil
 	end))
-	takeover.Activated:Connect(Dossier.click)
-	local takeoverT0 = os.clock()
-	hold(RunService.Heartbeat:Connect(function()
-		if takeover.Visible then
-			takeoverEdge.Transparency = 0.2 + 0.2 * math.sin((os.clock() - takeoverT0) * 2.4)
-		end
-	end))
-	takeover.Activated:Connect(function()
-		if actions.takeover then
-			actions.takeover()
-		end
-	end)
-	self.takeoverPlate = takeover
-	-- Second Spawn (2026-11-23): wiped out in the match's first five
-	-- minutes, start again on free land you pick (25 R$, once a match).
-	-- Robux green like Takeover; beside it when both are offered.
-	local respawn = Kit.new("ImageButton", { Name = "SecondSpawn", AutoButtonColor = false, BackgroundColor3 = Color3.fromHex("#3F9B4F"), BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(CARD_W / 2, 506), Size = UDim2.fromOffset(560, 66), Visible = false, Parent = card })
-	Kit.corner(6).Parent = respawn
-	Kit.stroke(Color3.fromHex("#F2C84B"), 3, 0.2).Parent = respawn
-	Kit.new("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.fromHex("#FFFFFF"), Color3.fromHex("#B9C9B5")), Parent = respawn })
-	local respawnRow = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = respawn })
-	Kit.list(Enum.FillDirection.Horizontal, 10, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = respawnRow
-	paperStencil({ Name = "Label", Text = "START AGAIN", TextSize = 28, TextColor3 = C.sheet, LayoutOrder = 1, Parent = respawnRow })
-	self.respawnMark = Kit.new("ImageLabel", { BackgroundTransparency = 1, Image = UiAssets.robux, Size = UDim2.fromOffset(28, 28), LayoutOrder = 2, Parent = respawnRow })
-	self.respawnPrice = paperStencil({ Name = "Price", Text = tostring(LivePrices.of("secondSpawn")), TextSize = 28, TextColor3 = C.sheet, LayoutOrder = 3, Parent = respawnRow })
-	Dossier.clicky(respawn, 1.03)
-	respawn.Activated:Connect(Dossier.click)
-	respawn.Activated:Connect(function()
-		if actions.useBoost then
-			actions.useBoost("secondSpawn")
-		end
-	end)
-	self.respawnPlate = respawn
-	self.goalPlate, self.unlockText = infoPlate("NextUnlock", "lock")
-	self.doublePlate, self.doubleText = infoPlate("DoubleStars", "star")
-	-- Stars for a rewarded video ad (a crate until 2026-12-24: Roblox allows
-	-- no random reward), in 2x Stars' place while Roblox has an ad for this
-	-- player (setAdOffer). It says what to do and what it pays.
-	self.adPlate, self.adText = infoPlate("AdStars", "play", function()
-		self.adPlate.Visible = false
-		self:_layoutResult()
-		if actions.watchAd then
-			actions.watchAd()
-		end
-	end)
-	self.adText.Text = `WATCH AN AD: +{Kit.commas(Catalog.AD_STARS)} STARS`
-	-- The free crate waiting (Bruno, 2026-11-16: "Put the 'A free crate is
-	-- waiting' line on the result card"): in the next unlock's place; a
-	-- press opens the Locker, where it opens.
-	self.cratePlate, self.crateText = infoPlate("FreeCrate", "gift", function()
-		self.cratePlate.Visible = false
-		self:_layoutResult()
-		if actions.openLocker then
-			actions.openLocker()
-		end
-	end)
-	self.crateText.Text = "A FREE CRATE IS WAITING"
-	local exit = Dossier.rivetPlate(card, string.upper(Lang.t("win_modal.exit")), 26, false, { Name = "Exit", Position = UDim2.fromOffset(CARD_W / 2, 590), Size = UDim2.fromOffset(420, 64), Parent = card })
-	exit.Activated:Connect(function()
-		actions.backToMenu()
-	end)
-	-- Keep playing (or spectate): a small underlined link under EXIT, its tap
-	-- area taller than its words (the card is about half size on a phone).
-	local keep = Kit.new("TextButton", { Name = "Keep", Text = "", AutoButtonColor = false, BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(CARD_W / 2, 648), Size = UDim2.fromOffset(360, 48), Parent = card })
-	local keepText = paperTyped({ Name = "Label", Text = "", RichText = true, TextColor3 = PAPER_INK, TextSize = 22, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Parent = keep })
-	Dossier.clicky(keep, 1.06)
-	keep.Activated:Connect(function()
-		win.Visible = false
-	end)
 	-- A public match, once won: when the next one of its kind starts (the
 	-- server tells every few seconds; it counts down here between).
-	self.nextText = paperTyped({ Text = "", TextColor3 = PAPER_INK, TextSize = 16, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(CARD_W / 2, 548), Visible = false, Parent = card })
 	self.nextAt = nil :: number?
-	self.win, self.winKeep = win, keepText
-	self.winCard = card
 	self.shownDeath, self.shownWin = false, false
 	-- Your peaks and conquests this match, for the stat tags.
 	self.resultTrack = ResultModel.newTracker()
@@ -739,11 +612,8 @@ function OfHud.new(state: any, host: Frame, root: any, actions: Actions)
 	hold(state.Snapshot:Connect(function()
 		self.shownDeath, self.shownWin = false, false
 		self.resultTrack = ResultModel.newTracker()
-		self.starsPlate.Visible, self.goalPlate.Visible, self.doublePlate.Visible = false, false, false
-		self.passLine.Visible = false
-		self.adPlate.Visible, self.cratePlate.Visible, self.doubleWanted = false, false, false
-		self.nextAt, self.nextText.Visible = nil, false
-		self:_layoutResult()
+		self.nextAt, self.offerSig = nil, nil
+		self.result:reset()
 		self.incomingBoats = {}
 		self:_clearNotes()
 		self:showMatch(true)
@@ -843,13 +713,16 @@ function OfHud._phone(self: any, match: Frame)
 	if clockEdge then
 		clockEdge.Enabled = false
 	end
+	-- (its hard shadow too: behind a clear panel it is a black box)
+	local clockShadow = clock:FindFirstChildOfClass("UIShadow")
+	if clockShadow then
+		clockShadow:Destroy()
+	end
 	self.clockIcon.Parent = clock
 	self.clockIcon.ImageColor3 = GOOD_LIGHT
 	self.clockIcon.AnchorPoint = Vector2.new(0, 0.5)
 	self.clockIcon.Position = UDim2.new(0, 0, 0.5, 0)
 	self.clockIcon.Size = UDim2.fromOffset(22, 22)
-	self.clockHead.Visible = false
-	self.clockHead = nil
 	self.clockText.TextSize = 34
 	self.clockText.AnchorPoint = Vector2.new(0, 0.5)
 	self.clockText.Position = UDim2.new(0, 28, 0.5, 0)
@@ -872,21 +745,23 @@ function OfHud._phone(self: any, match: Frame)
 		return stencil({ Text = text, TextSize = 26, TextColor3 = color, AutomaticSize = Enum.AutomaticSize.None, Size = UDim2.fromOffset(width, RACE_H - 8), TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = order, Parent = race })
 	end
 	self.mySwatch = Kit.new("Frame", { BackgroundColor3 = C.red, BorderSizePixel = 0, Size = UDim2.fromOffset(12, 12), LayoutOrder = 1, Parent = race })
+	Kit.stroke(HudStyle.EDGE, 2, 0).Parent = self.mySwatch
 	Kit.corner(2).Parent = self.mySwatch
 	self.myShare = share("You 0%", 112, INK, 2)
 	local raceTrack = Kit.new("Frame", { Name = "Track", BackgroundColor3 = INSET, BorderSizePixel = 0, Size = UDim2.fromOffset(170, 14), LayoutOrder = 3, Parent = race })
 	Kit.corner(4).Parent = raceTrack
-	Kit.stroke(Color3.fromHex("#14150F"), 1.5, 0).Parent = raceTrack
+	Kit.stroke(HudStyle.EDGE, 1.5, 0).Parent = raceTrack
 	self.leaderFill = Kit.new("Frame", { BackgroundColor3 = C.sheetLine, BackgroundTransparency = 0.45, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = raceTrack })
 	Kit.corner(4).Parent = self.leaderFill
 	self.myFill = Kit.new("Frame", { BackgroundColor3 = C.red, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), ZIndex = 2, Parent = raceTrack })
 	Kit.corner(4).Parent = self.myFill
 	self.leaderTick = Kit.new("Frame", { BackgroundColor3 = C.sheet, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(0, 3, 1, 6), ZIndex = 3, Parent = raceTrack })
 	self.goalMark = Kit.new("Frame", { BackgroundColor3 = C.hazard, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.8, 0.5), Size = UDim2.new(0, 4, 1, 10), ZIndex = 4, Parent = raceTrack })
-	Kit.stroke(Color3.fromHex("#14150F"), 1.5, 0).Parent = self.goalMark
+	Kit.stroke(HudStyle.EDGE, 1.5, 0).Parent = self.goalMark
 	-- _refreshTop moves the crown: order 0 (before you) or 4 (before the leader).
-	self.leaderCrown = Kit.glyph("crown", { ImageColor3 = GOLD_INK, Size = UDim2.fromOffset(20, 20), LayoutOrder = 4, Parent = race })
+	self.leaderCrown = Comic.pic("crown", { Size = UDim2.fromOffset(28, 28), LayoutOrder = 4, Parent = race })
 	self.leaderSwatch = Kit.new("Frame", { BackgroundColor3 = C.fgMuted, BorderSizePixel = 0, Size = UDim2.fromOffset(12, 12), LayoutOrder = 5, Parent = race })
+	Kit.stroke(HudStyle.EDGE, 2, 0).Parent = self.leaderSwatch
 	Kit.corner(2).Parent = self.leaderSwatch
 	self.leaderShare = share("", 82, INK, 6)
 	self.goalText = share("GOAL 80%", 88, GOLD_INK, 7)
@@ -934,8 +809,8 @@ function OfHud._phone(self: any, match: Frame)
 	local PAD, GAP, H = 26, 8, 78
 	-- The share chips are 68 wide, 78 tall (Bruno, 2026-11-25: as big as the rest).
 	local CHIP_W, CHIP_H = 68, 78
-	local widths = { troops = 236, gold = 172, chips = 5 * CHIP_W + 4 * 4, sends = 112, build = 112 }
-	local need = 2 * PAD + 4 * GAP + widths.troops + widths.gold + widths.chips + widths.sends + widths.build
+	local widths = { troops = 236, gold = 172, chips = 5 * CHIP_W + 4 * 4, build = 168 }
+	local need = 2 * PAD + 3 * GAP + widths.troops + widths.gold + widths.chips + widths.build
 	local fit = math.min(1, (screenW - 24) / need) * PHONE_HUD
 	local bar = Kit.new("Frame", { Name = "PhoneBar", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Size = UDim2.fromOffset(need, H + 16), Parent = match })
 	Kit.new("UIScale", { Scale = fit, Parent = bar })
@@ -949,24 +824,24 @@ function OfHud._phone(self: any, match: Frame)
 	local troops = plaque("Troops", widths.troops, 1)
 	-- Each plaque's lines are placed by their centres so the block sits in
 	-- the middle of the plaque's paper (y 9..69).
-	Kit.glyph("troops", { ImageColor3 = INK, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(14, 25), Size = UDim2.fromOffset(26, 26), Parent = troops })
-	self.troopsText = stencil({ Text = "", TextSize = 32, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(46, 25), Parent = troops })
-	self.troopLimit = stencil({ Text = "", TextSize = 19, TextColor3 = INK_SOFT, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(46, 46), Parent = troops })
+	Comic.pic("helmet", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(6, 28), Size = UDim2.fromOffset(40, 40), Parent = troops })
+	self.troopsText = stencil({ Text = "", TextSize = 32, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(52, 25), Parent = troops })
+	self.troopLimit = stencil({ Text = "", TextSize = 19, TextColor3 = INK_SOFT, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(52, 46), Parent = troops })
 	self.rateText = stencil({ Text = "+0/s", TextSize = 19, TextColor3 = GOOD, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -16, 0, 46), Parent = troops })
 	local track = Kit.new("Frame", { BackgroundColor3 = INSET, BorderSizePixel = 0, Position = UDim2.fromOffset(14, 56), Size = UDim2.new(1, -28, 0, 6), Parent = troops })
 	Kit.corner(3).Parent = track
-	self.troopFill = Kit.new("Frame", { BackgroundColor3 = Color3.fromRGB(232, 92, 140), BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = track })
+	self.troopFill = Kit.new("Frame", { BackgroundColor3 = W.green, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = track })
 	Kit.corner(3).Parent = self.troopFill
 	-- Gold, then its rate.
 	local gold = plaque("Gold", widths.gold, 2)
-	Kit.glyph("gold", { ImageColor3 = INK, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(14, 30), Size = UDim2.fromOffset(26, 26), Parent = gold })
-	self.goldText = stencil({ Text = "0", TextSize = 32, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(46, 30), Parent = gold })
-	self.goldRate = stencil({ Text = "", TextSize = 19, TextColor3 = GOOD, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(46, 51), Parent = gold })
+	Comic.pic("coin", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(6, 39), Size = UDim2.fromOffset(44, 44), Parent = gold })
+	self.goldText = stencil({ Text = "0", TextSize = 32, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(56, 30), Parent = gold })
+	self.goldRate = stencil({ Text = "", TextSize = 19, TextColor3 = GOOD, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(56, 51), Parent = gold })
 	-- The attack-share chips.
 	local chips = Kit.new("Frame", { Name = "Attack", BackgroundTransparency = 1, Size = UDim2.fromOffset(widths.chips, H), LayoutOrder = 3, Parent = bar })
 	self.ratioChips, self.ratioSet = {}, {}
 	for i, r in CHIPS do
-		local chip, set = HudStyle.chip(chips, `{math.floor(r * 100 + 0.5)}%`, 26, false, { Name = `Share{i}`, Position = UDim2.fromOffset(CHIP_W / 2 + (i - 1) * (CHIP_W + 4), H / 2), Size = UDim2.fromOffset(CHIP_W, CHIP_H), Parent = chips })
+		local chip, set = HudStyle.chip(chips, `{math.floor(r * 100 + 0.5)}%`, 26, false, { Name = `Share{i}`, Position = UDim2.fromOffset(CHIP_W / 2 + (i - 1) * (CHIP_W + 4), H / 2), Size = UDim2.fromOffset(CHIP_W, CHIP_H), Parent = chips }, W.red)
 		local function pick()
 			cue(self, "ui.slider")
 			self:setRatio(r)
@@ -977,13 +852,16 @@ function OfHud._phone(self: any, match: Frame)
 		self.ratioChips[r] = chip
 		self.ratioSet[r] = set
 	end
-	-- What a tap sends: the caption, then the number.
-	local sends = plaque("Sends", widths.sends, 4)
-	stencil({ Text = "SENDS", TextSize = 18, TextColor3 = INK_SOFT, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, 27), Parent = sends })
-	self.sendsText = stencil({ Text = "", TextSize = 32, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, 49), Parent = sends })
+	-- (what a tap sends isn't shown on a phone: less to read)
+	self.sendsText = stencil({ Parent = nil })
 	-- BUILD opens and closes the drawer.
 	local buildHolder = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(widths.build, H), LayoutOrder = 5, Parent = bar })
-	local build, setBuild = HudStyle.chip(buildHolder, "BUILD", 32, false, { Name = "Build", Position = UDim2.fromOffset(widths.build / 2, H / 2), Size = UDim2.fromOffset(widths.build, 68), Parent = buildHolder })
+	local build, setBuild = HudStyle.chip(buildHolder, "BUILD", 32, false, { Name = "Build", Position = UDim2.fromOffset(widths.build / 2, H / 2), Size = UDim2.fromOffset(widths.build, 78), Parent = buildHolder })
+	Comic.pic("city", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 6, 0.5, 0), Size = UDim2.fromOffset(60, 60), Parent = build })
+	local buildWord = build:FindFirstChild("Label") :: TextLabel
+	buildWord.Position, buildWord.Size = UDim2.fromOffset(62, 0), UDim2.new(1, -68, 1, 0)
+	-- (blue: the bar's one button that opens something)
+	build.BackgroundColor3, buildWord.TextColor3 = W.blue, C.sheet
 	self.buildButton = build -- (the tutorial's mark points at it)
 	-- The desktop bar's name, share and percentage aren't shown.
 	self.nameText = stencil({ Parent = nil })
@@ -999,14 +877,14 @@ function OfHud._phone(self: any, match: Frame)
 	Kit.list(Enum.FillDirection.Horizontal, 10, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = drawer
 	local slotsBack = Kit.new("Frame", { Name = "SlotsBack", BackgroundColor3 = INSET, BorderSizePixel = 0, Size = UDim2.fromOffset(0, 112), AutomaticSize = Enum.AutomaticSize.X, LayoutOrder = 1, Parent = drawer })
 	Kit.corner(4).Parent = slotsBack
-	Kit.stroke(Color3.fromHex("#14150F"), 2, 0).Parent = slotsBack
+	Kit.stroke(HudStyle.EDGE, 2, 0).Parent = slotsBack
 	Kit.padding(4, 4).Parent = slotsBack
 	local slots = Kit.new("Frame", { Name = "Slots", BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 104), AutomaticSize = Enum.AutomaticSize.X, Parent = slotsBack })
 	self.slotsHost = slots
 	-- Reinforce: a plaque tile (Bruno, 2026-10-27: not a plate over the map).
 	local reinforce = HudStyle.panel("ImageButton", { Name = "Reinforce", Image = "", Size = UDim2.fromOffset(112, 104), Visible = false, LayoutOrder = 2, Parent = drawer }, 12)
 	HudStyle.wash(reinforce, W.green, 0.15, 0.7)
-	Kit.glyph("troops", { ImageColor3 = INK, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 10), Size = UDim2.fromOffset(30, 30), Parent = reinforce })
+	Comic.pic("reinforce", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 4), Size = UDim2.fromOffset(44, 44), Parent = reinforce })
 	stencil({ Text = "REINFORCE", TextSize = 18, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 42), Parent = reinforce })
 	self.reinforceText = stencil({ Text = "", TextSize = 26, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 62), Parent = reinforce })
 	Dossier.clicky(reinforce, 1.05)
@@ -1017,9 +895,9 @@ function OfHud._phone(self: any, match: Frame)
 	end)
 	self.reinforceButton = reinforce
 	local shop = HudStyle.goldPlate({ Name = "Shop", Size = UDim2.fromOffset(96, 104), LayoutOrder = 3, Parent = drawer }, 12)
-	Kit.glyph("lock", { ImageColor3 = HudStyle.BROWN, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 16), Size = UDim2.fromOffset(36, 36), Parent = shop })
+	Comic.pic("crate_open", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 6), Size = UDim2.fromOffset(62, 62), Parent = shop })
 	stencil({ Text = "SHOP", TextSize = 26, TextColor3 = HudStyle.BROWN, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -14), Parent = shop })
-	self.shopBadge = stencil({ Text = "", TextSize = 16, TextColor3 = HudStyle.TEXT, BackgroundColor3 = Color3.fromHex("#D8342B"), BackgroundTransparency = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -4, 0, 4), Visible = false, Parent = shop })
+	self.shopBadge = stencil({ Text = "", TextSize = 16, TextColor3 = C.sheet, BackgroundColor3 = W.red, BackgroundTransparency = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -4, 0, 4), Visible = false, Parent = shop })
 	Kit.new("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = self.shopBadge })
 	Kit.padding(2, 6).Parent = self.shopBadge
 	shop.Activated:Connect(function()
@@ -1030,6 +908,8 @@ function OfHud._phone(self: any, match: Frame)
 	local function setDrawer(open: boolean)
 		drawer.Visible = open and bar.Visible
 		setBuild(open)
+		build.BackgroundColor3 = if open then HudStyle.GOLD_TOP else W.blue
+		buildWord.TextColor3 = if open then INK else C.sheet
 		if not drawer.Visible then
 			slots:SetAttribute("drawerClosed", os.clock()) -- ARSENAL's fly-out goes too
 		end
@@ -1063,7 +943,7 @@ function OfHud._phone(self: any, match: Frame)
 	self.spawn.Position = UDim2.new(0.5, 0, 0, 84)
 	self.pausedNote.Position = UDim2.new(0.5, 0, 0, 84)
 	self.expandNote.Position = UDim2.new(0.5, 0, 0, 84)
-	self.notesHost.Position = UDim2.fromOffset(12, 104)
+	self.notesHost.Position = UDim2.fromOffset(12, 114)
 	self.notesHost.Size = UDim2.fromOffset(340, 120)
 	local noteList = self.notesHost:FindFirstChildOfClass("UIListLayout") :: UIListLayout
 	noteList.VerticalAlignment = Enum.VerticalAlignment.Top
@@ -1077,7 +957,7 @@ end
 function OfHud.showMatch(self: any, inMatch: boolean)
 	self.inMatch = inMatch
 	self.match.Visible = inMatch
-	self.win.Visible = false
+	self.result:hide()
 	if not inMatch then
 		self:_closePause()
 		self.hover.Visible = false
@@ -1087,38 +967,28 @@ end
 -- Campaign Pass XP the match paid: "+340 XP · TIER 4" under the stars.
 function OfHud.showPassXp(self: any, gained: number, pass: any)
 	local tier = if type(pass) == "table" and type(pass.xp) == "number" then math.min(30, pass.xp // 1000) else nil
-	self.passLine.Text = if tier then `+{gained} XP  ·  PASS TIER {tier}` else `+{gained} XP`
-	self.passLine.Visible = self.starsPlate.Visible
+	self.result:setXp(if tier then `+{gained} XP, tier {tier}` else `+{gained} XP`)
 end
 
--- Stars the match paid (from the saved profile); shown on the result card,
--- counting up, with the next unlock and 2x Stars under them (`profile` is
--- the profile view: stars, owned, doubleStars).
+-- Stars the match paid (from the saved profile), counting up, with the next
+-- unlock and 2x Stars under them (`profile` is the profile view).
 function OfHud.showStars(self: any, gained: number, profile: any?)
-	self.starsPlate.Visible = true
+	local result = self.result
 	local goal = ResultModel.nextGoal(Catalog.ARSENAL, profile)
-	self.goalPlate.Visible = goal ~= nil
-	if goal then
-		self.unlockText.Text = if goal.ready then `{goal.name}  ·  UNLOCK` else `{goal.name}  {Kit.commas(goal.have)} / {Kit.commas(goal.need)}`
-	end
-	self.cratePlate.Visible = profile ~= nil and profile.freeCrate == true and not self.takeoverPlate.Visible
+	result:setOffer("goal", if goal then (if goal.ready then `UNLOCK {string.upper(goal.name)}!` else `{string.upper(goal.name)}: {Kit.commas(goal.have)} / {Kit.commas(goal.need)}`) else nil)
+	result:setOffer("crate", if profile ~= nil and profile.freeCrate == true then "OPEN YOUR FREE CRATE" else nil)
 	local doubled = ResultModel.doubled(gained, profile)
-	self.doublePlate.Visible = doubled ~= nil
-	self.doubleWanted = doubled ~= nil
-	if doubled then
-		self.doubleText.Text = `WITH 2X STARS: +{Kit.commas(doubled)}`
-	end
-	self:_layoutResult()
+	result:setOffer("double", if doubled then `2X STARS: +{Kit.commas(doubled)}` else nil)
 	-- The count-up (about a second), on a NumberValue the tween owns.
 	local count = Instance.new("NumberValue")
 	count.Value = 0
-	self.starsText.Text = "+0"
+	result:setStars("+0")
 	count.Changed:Connect(function(v: number)
-		self.starsText.Text = `+{Kit.commas(math.floor(v + 0.5))}`
+		result:setStars(`+{Kit.commas(math.floor(v + 0.5))}`)
 	end)
 	local tween = TweenService:Create(count, TweenInfo.new(math.clamp(gained / 800, 0.4, 1.2), Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Value = gained })
 	tween.Completed:Connect(function()
-		self.starsText.Text = `+{Kit.commas(gained)}`
+		result:setStars(`+{Kit.commas(gained)}`)
 		count:Destroy()
 	end)
 	tween:Play()
@@ -1132,42 +1002,16 @@ end
 
 function OfHud._refreshNext(self: any)
 	local at = self.nextAt
-	self.nextText.Visible = at ~= nil
-	if at then
-		local left = math.max(0, math.ceil(at - os.clock()))
-		self.nextText.Text = if left > 0 then `Next public match in {Kit.clock(left)}` else "Next public match starting now"
-	end
-end
-
--- Places the result card's rows for what is shown: PLAY AGAIN centred until
--- the Stars arrive, then beside them; one info plate centred, two side by side.
-function OfHud._layoutResult(self: any)
-	local W = 760
-	if self.starsPlate.Visible then
-		self.winAgain.Position = UDim2.fromOffset(520, 418)
-	else
-		self.winAgain.Position = UDim2.fromOffset(W / 2, 418)
-	end
-	-- (the ad's stars take 2x Stars' place while they're offered, beside the
-	-- free crate too: hiding them there left 1,946 of 1,949 ads unseen)
-	self.doublePlate.Visible = self.doubleWanted == true and not self.adPlate.Visible and not self.takeoverPlate.Visible
-	-- (the free crate takes the next unlock's place while it waits)
-	if self.cratePlate.Visible then
-		self.goalPlate.Visible = false
-	end
-	local first = if self.cratePlate.Visible then self.cratePlate else self.goalPlate
-	local second = if self.adPlate.Visible then self.adPlate else self.doublePlate
-	local both = first.Visible and second.Visible
-	first.Position = UDim2.fromOffset(if both then 210 else W / 2, 506)
-	second.Position = UDim2.fromOffset(if both then 550 else W / 2, 506)
+	self.result:step(if at then math.max(0, at - os.clock()) else nil)
 end
 
 -- Whether Roblox has a rewarded ad for this player now (OpenFrontClient asks
--- AdService when the Stars arrive): the ad's plate shows in 2x Stars'
--- place, never over the Takeover offer.
+-- AdService when the Stars arrive).
 function OfHud.setAdOffer(self: any, available: boolean)
-	self.adPlate.Visible = available and not self.takeoverPlate.Visible and self.win.Visible
-	self:_layoutResult()
+	if available and self.result:visible() and self.actions.adShown then
+		self.actions.adShown()
+	end
+	self.result:setAd(if available and self.result:visible() then `WATCH AD: +{Kit.commas(Catalog.AD_STARS)}` else nil)
 end
 
 -- The highest attack share allowed (the tutorial's rookie cap, after
@@ -1251,8 +1095,8 @@ end
 -- counter; steady income and spending show at once.
 local COUNT_SECONDS = 0.5
 local FLASH_SECONDS = 0.6
-local GOLD_FLASH = Color3.fromHex("#FFF3C4")
-local TROOP_FLASH = Color3.fromHex("#B5F2BE")
+local GOLD_FLASH = Color3.fromHex("#E07A00")
+local TROOP_FLASH = Color3.fromHex("#0C8238")
 -- A retreat shows "recalling" until the server confirms it, or this long.
 local RECALL_SECONDS = 3
 
@@ -1361,7 +1205,7 @@ function OfHud._refreshPanel(self: any)
 		if self.isPhone then
 			self.troopsText.Text = Format.renderTroops(v)
 		else
-			self.troopsText.Text = `{Format.renderTroops(v)} <font color="#9FB3A6" size="21">/ {Format.renderTroops(maxTroops)}</font>`
+			self.troopsText.Text = `{Format.renderTroops(v)} <font color="#6B675A" size="21">/ {Format.renderTroops(maxTroops)}</font>`
 		end
 	end)
 	self.troopFill.Size = UDim2.fromScale(if me.maxTroops > 0 then math.clamp(me.troops / me.maxTroops, 0, 1) else 0, 1)
@@ -1404,13 +1248,15 @@ function OfHud._refreshReinforce(self: any)
 		-- The drawer's tile: just what it would do now.
 		label.Text = if wait > 0 then `{wait}s` elseif add <= 0 then "FULL" else `+{Format.renderTroops(add)}`
 	elseif wait > 0 then
-		label.Text = `REINFORCE  ·  READY IN {wait}s`
+		label.Text = `READY IN {wait}s`
 	elseif add <= 0 then
-		label.Text = "REINFORCE  ·  TROOPS FULL"
+		label.Text = "TROOPS FULL"
 	else
-		label.Text = `REINFORCE  <font color="#B5F2BE">+{Format.renderTroops(add)}</font>  <font color="#D0E6D4">·  {Format.renderNumber(Config.REINFORCE_GOLD)}</font>`
+		label.Text = `+{Format.renderTroops(add)} TROOPS  <font size="17">{Format.renderNumber(Config.REINFORCE_GOLD)} gold</font>`
 	end
-	label.TextTransparency = if ready then 0 else 0.45
+	-- (blue when it can be pressed, plain when it can't)
+	button.BackgroundColor3 = if ready then W.blue else HudStyle.INSET
+	label.TextColor3 = if ready then C.sheet else INK_SOFT
 	button.ImageColor3 = if ready then Color3.new(1, 1, 1) else Color3.fromRGB(200, 195, 185)
 end
 
@@ -1462,7 +1308,7 @@ function OfHud._refreshTop(self: any)
 		self.leaderTick.Position = UDim2.new(math.clamp(share, 0, 1), 2, 0.5, 0)
 		self.leaderSwatch.BackgroundColor3 = self:_color(leader.smallID)
 		self.leaderTick.BackgroundColor3 = self.leaderSwatch.BackgroundColor3
-		self.leaderShare.Text = if self.isPhone then pct(share) else `{leader.displayName} {pct(share)}`
+		self.leaderShare.Text = pct(share)
 	end
 	local elapsed = if state.startTick then math.max(0, (state.tick - state.startTick) / 10) else 0
 	local goal = state:config():percentageTilesOwnedToWin(elapsed)
@@ -1478,12 +1324,12 @@ function OfHud._buildBoard(self: any, right: Frame)
 	Kit.list(Enum.FillDirection.Vertical, 0).Parent = board
 	local head = HudStyle.header(board, 44, W.gold, 14, "LEADERBOARD", "leaderboard", 20)
 	head.LayoutOrder = 0
-	local alive = Kit.new("Frame", { BackgroundColor3 = HudStyle.BG, BackgroundTransparency = 0.35, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -46, 0.5, 0), Size = UDim2.fromOffset(96, 28), ZIndex = 2, Parent = head })
+	local alive = Kit.new("Frame", { BackgroundColor3 = HudStyle.BG, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -46, 0.5, 0), Size = UDim2.fromOffset(96, 28), ZIndex = 2, Parent = head })
 	Kit.corner(8).Parent = alive
 	self.aliveText = stencil({ Text = "", TextSize = 17, AutomaticSize = Enum.AutomaticSize.None, Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 2, Parent = alive })
-	local x = Kit.new("TextButton", { Text = "", AutoButtonColor = false, BackgroundColor3 = Color3.fromHex("#B8301C"), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(30, 30), ZIndex = 2, Parent = head })
+	local x = Kit.new("TextButton", { Text = "", AutoButtonColor = false, BackgroundColor3 = W.red, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(30, 30), ZIndex = 2, Parent = head })
 	Kit.corner(8).Parent = x
-	Kit.glyph("close", { ImageColor3 = INK, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(16, 16), ZIndex = 2, Parent = x })
+	Kit.glyph("close", { ImageColor3 = C.sheet, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(16, 16), ZIndex = 2, Parent = x })
 	local rows = Kit.new("Frame", { Name = "Rows", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 1, Parent = board })
 	Kit.padding(10, 14).Parent = rows
 	Kit.list(Enum.FillDirection.Vertical, 1).Parent = rows
@@ -1519,8 +1365,8 @@ function OfHud._buildBoard(self: any, right: Frame)
 			})
 		end
 		if header then
-			-- The rule under the column names.
-			Kit.new("Frame", { BackgroundColor3 = INK, BackgroundTransparency = 0.85, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 1), Parent = r })
+			-- (no rule under the column names: Bruno, no decorative lines)
+			cells.dot = nil
 		else
 			cells.dot = Kit.new("Frame", { BackgroundColor3 = C.fgMuted, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 38, 0.5, 0), Size = UDim2.fromOffset(13, 13), Parent = r })
 			Kit.corner(2).Parent = cells.dot
@@ -1618,7 +1464,7 @@ function OfHud._refreshBoard(self: any)
 		local mine = p.smallID == state.you
 		cells.stroke.Enabled = mine
 		cells.frame:SetAttribute("Mine", mine)
-		cells.frame.BackgroundColor3 = if mine then Color3.fromHex("#4A3A12") else INSET
+		cells.frame.BackgroundColor3 = if mine then HudStyle.GOLD_TOP else INSET
 		cells.frame.BackgroundTransparency = if mine then 0 else 1
 		cells.rank.TextColor3 = if rank == 1 then GOLD_INK else INK
 	end
@@ -1674,9 +1520,9 @@ function OfHud._refreshAttacks(self: any)
 			local name = stencil({ Text = "", TextSize = 18, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 38, 0.5, 0), Size = UDim2.fromOffset(180, 22), AutomaticSize = Enum.AutomaticSize.None, TextTruncate = Enum.TextTruncate.AtEnd, Parent = frame })
 			local count = stencil({ Text = "", TextSize = 19, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, if cancellable then -50 else -12, 0.5, 0), Parent = frame })
 			if cancel then
-				local x = Kit.new("TextButton", { Text = "", AutoButtonColor = false, BackgroundColor3 = Color3.fromHex("#B8301C"), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0), Size = UDim2.fromOffset(36, 32), Parent = frame })
+				local x = Kit.new("TextButton", { Text = "", AutoButtonColor = false, BackgroundColor3 = W.red, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0), Size = UDim2.fromOffset(36, 32), Parent = frame })
 				Kit.corner(8).Parent = x
-				Kit.glyph("retreat", { ImageColor3 = INK, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(18, 18), Parent = x })
+				Kit.glyph("retreat", { ImageColor3 = C.sheet, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(18, 18), Parent = x })
 				x.Activated:Connect(function()
 					Dossier.thud()
 					cancel()
@@ -1813,41 +1659,30 @@ function OfHud._checkDeath(self: any)
 	local state = self.state
 	local me = state:me()
 	-- The Takeover offer while you're out and the nation that beat you lives;
-	-- after a takeover you're alive again, and the card goes.
-	local offer = state.arsenal and state.arsenal.takeover
-	local plate = self.takeoverPlate
-	plate.Visible = offer ~= nil and me ~= nil and not me.alive and state.winner == nil
-	if plate.Visible then
-		local label = plate:FindFirstChild("Label", true) :: TextLabel?
-		if label then
-			label.Text = `TAKE OVER {string.upper(offer.name)}`
-		end
-	end
-	-- Second Spawn while it's early enough (Runner.SECOND_SPAWN_WINDOW,
-	-- 10 ticks a second) and not used this match.
+	-- after a takeover you're alive again, and the page goes. Second Spawn
+	-- while it's early enough (Runner.SECOND_SPAWN_WINDOW, 10 ticks a second)
+	-- and not used this match.
+	local out = me ~= nil and not me.alive and state.winner == nil
+	local offer = if out and state.arsenal then state.arsenal.takeover else nil
 	local early = state.startTick ~= nil and (state.tick or 0) - state.startTick <= 3000
-	local respawn = self.respawnPlate
-	respawn.Visible = early and me ~= nil and not me.alive and state.winner == nil and me.spawnTile ~= nil and not self.respawnUsed
-	if respawn.Visible then
+	local respawn = out and early and me.spawnTile ~= nil and not self.respawnUsed
+	local credits = 0
+	if respawn then
 		local view = if self.profileOf then self.profileOf() else nil
-		local credits = if view and view.boosts then view.boosts.secondSpawn or 0 else 0
-		self.respawnMark.Visible = credits <= 0
-		self.respawnPrice.Text = if credits > 0 then `· USE ({credits})` else tostring(LivePrices.of("secondSpawn"))
+		credits = if view and view.boosts then view.boosts.secondSpawn or 0 else 0
 	end
-	-- Both offered: side by side; one: centred and wide.
-	local both = plate.Visible and respawn.Visible
-	local mid = self.cardW / 2
-	plate.Size = UDim2.fromOffset(if both then 350 else 560, 66)
-	plate.Position = UDim2.fromOffset(if both then mid - 182 else mid, 506)
-	respawn.Size = UDim2.fromOffset(if both then 350 else 560, 66)
-	respawn.Position = UDim2.fromOffset(if both then mid + 182 else mid, 506)
-	if plate.Visible or respawn.Visible then
-		self.goalPlate.Visible, self.doublePlate.Visible, self.adPlate.Visible = false, false, false
-		self.cratePlate.Visible = false
+	local sig = `{if offer then offer.name else ""}|{respawn}|{credits}`
+	if sig ~= self.offerSig then
+		self.offerSig = sig
+		if (offer or respawn) and self.actions.offered then
+			self.actions.offered()
+		end
+		self.result:setOffer("takeover", if offer then `TAKE OVER {string.upper(offer.name)}` else nil, { robux = LivePrices.of("takeover") }, "Play as them now")
+		self.result:setOffer("respawn", if respawn then "REVIVE" else nil, if credits > 0 then { text = "FREE" } else { robux = LivePrices.of("secondSpawn") }, "Same match, new land")
 	end
 	if self.shownDeath and me ~= nil and me.alive and state.winner == nil then
 		self.shownDeath = false
-		self.win.Visible = false
+		self.result:hide()
 	end
 	if self.shownDeath or me == nil or me.alive or state:inSpawnPhase() or me.spawnTile == nil then
 		return
@@ -1858,96 +1693,47 @@ function OfHud._checkDeath(self: any)
 	self:_refreshPanel()
 end
 
--- The verdict on the result card (ResultModel.card: VICTORY, DEFEAT or
--- ELIMINATED, team-aware), its stamp, the line under it and the stat tags.
-local STAMP_COLOR = {
-	won = Color3.fromHex("#2E8A3E"),
-	lost = Color3.fromHex("#B8322A"),
-	died = Color3.fromHex("#B8322A"),
-}
+-- The verdict (ResultModel.card: won, lost or died, team-aware), the line
+-- under it and the four numbers.
 function OfHud._setResult(self: any, died: boolean)
 	local state = self.state
 	local seconds = if state.startTick then math.max(0, state.tick - state.startTick) // 10 else 0
 	local card = ResultModel.card(state, died, seconds, self:_landTotal())
-	-- RoWorld's spaced-out kicker ("M A T C H   C O M P L E T E").
-	self.winKicker.Text = (string.gsub(card.kicker, "(.)", "%1 ")):sub(1, -2)
-	self.winText.Text = card.title
-	self.stampText.Text = card.stamp
-	self.stampText.TextColor3 = STAMP_COLOR[card.kind]
-	self.stampStroke.Color = STAMP_COLOR[card.kind]
-	self.subText.Text = card.sub
 	ResultModel.track(self.resultTrack, state:me(), self:_landTotal())
 	local t = self.resultTrack
-	self.statValues[1].Text = ResultModel.share(t.peakShare)
-	self.statValues[2].Text = Format.renderTroops(t.maxTroops)
-	self.statValues[3].Text = tostring(t.eliminated)
-	self.statValues[4].Text = ResultModel.clock(seconds)
+	self.result:set(card.kind, card.sub, { ResultModel.share(t.peakShare), Format.renderTroops(t.maxTroops), tostring(t.eliminated), ResultModel.clock(seconds) })
 end
 
 function OfHud._showWin(self: any)
+	-- (the pause and leave cards belong to a match still being played)
+	self:_closePause()
+	if self.leaveModal then
+		self.leaveModal.close()
+		self.leaveModal = nil
+	end
 	local me = self.state:me()
-	self.winKeep.Text = `<u>{if me and me.alive then Lang.t("win_modal.keep") else Lang.t("win_modal.spectate")}</u>`
-	self.win.Visible = true
-	-- Fits the screen's height with a margin (on a phone it ran off the top,
-	-- Bruno's 2026-11-04 videos); the verdict strip's tilt needs a little more.
-	local root = self.root
-	local margin = if root.compact then 20 else 48
-	self.winScale.Scale = math.min(1.1, (root.height - margin) / (self.winCardH + 8))
-	-- The card drops in, then the stamp thumps down on it.
-	local card, scale = self.winCard, self.stampScale
-	card.Position = UDim2.fromScale(0.5, 0.46)
-	TweenService:Create(card, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Position = UDim2.fromScale(0.5, 0.5) }):Play()
-	scale.Scale = 2.2
-	self.stampText.TextTransparency = 1
-	task.delay(0.35, function()
-		if not self.win.Visible then
-			return
-		end
-		self.stampText.TextTransparency = 0.05
-		TweenService:Create(scale, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 1 }):Play()
-		task.delay(0.15, Dossier.thud)
-	end)
+	local alive = me ~= nil and me.alive
+	-- (a public win: the server starts the next match, and says when)
+	local solo = self.state.gameConfig.gameType == "Singleplayer"
+	self.result:show(if alive then Lang.t("win_modal.keep") else Lang.t("win_modal.spectate"), solo or self.state.winner == nil)
+	cue(self, "ui.sheet")
 end
 
--- A small dossier window (pause, leave): a header paper with the title and
--- a line under it, then a column of plates. Returns the window and a function
--- adding a plate ("yellow" for the main action, "red" to leave, else pale).
-local function smallWindow(host: Instance, title: string, subtitle: string?, rows: number, onClose: (() -> ())?): (Dossier.Window, (string, string, () -> ()) -> ())
-	local h = 200 + rows * 84
-	-- Shrunk to fit a phone's height.
-	Dossier.style = { wash = Color3.fromHex("#3A78C2"), art = "banner_pause", bannerH = 160 }
-	local w = Dossier.window(host, 560, h, math.min(h, if Kit.root then Kit.root.height - 24 else h), 36, onClose)
-	Dossier.headerPaper(w, 24, 34, 512, 116, -0.5)
-	Dossier.stencil({ Text = string.upper(title), TextSize = 56, AnchorPoint = Vector2.new(0, 0.5), Position = w.at(56, if subtitle then 78 else 92), Parent = w.header })
+-- A small card over the match (pause, leave): a title, a line under it, then
+-- a column of buttons. Returns it and a function adding a button ("yellow"
+-- for the main action, "red" to leave, else blue).
+local function smallWindow(host: Instance, title: string, subtitle: string?, rows: number, onClose: (() -> ())?): (any, (string, string, () -> ()) -> ())
+	local h = 100 + rows * 60
+	local card, close = Comic.sheet(host, "Modal", string.upper(title), nil, 350, h, onClose)
 	if subtitle then
-		Dossier.typed({ Text = subtitle, TextColor3 = INK, TextSize = 19, AnchorPoint = Vector2.new(0, 0.5), Position = w.at(58, 120), Parent = w.header })
+		Comic.small({ Text = subtitle, Position = Comic.at(20, 58), ZIndex = 4, Parent = card }, 15)
 	end
-	Dossier.clip(w.header, w, 34, 60, 70, -6)
-	Dossier.closeManila(w.header, w.at(508, 64), w.sz(52, 48), w.close)
 	local n = 0
 	local function add(kind: string, text: string, fn: () -> ())
 		n += 1
-		local y = 180 + (n - 1) * 84
-		local b
-		if kind == "yellow" then
-			b = Dossier.plate(w.body, text, { AnchorPoint = Vector2.new(0.5, 0.5), Position = w.at(280, y + 34), Size = w.sz(480, 72), Parent = w.body }, 34)
-			Dossier.clicky(b, 1.03)
-		else
-			b = Dossier.rivetPlate(w.body, text, 26, false, { Position = w.at(280, y + 34), Size = w.sz(480, 68), Parent = w.body })
-			if kind == "red" then
-				b.Image = ""
-				b.BackgroundTransparency = 0
-				b.BackgroundColor3 = RED
-				Kit.corner(5).Parent = b
-				local label = b:FindFirstChild("Label") :: TextLabel?
-				if label then
-					label.TextColor3 = C.sheet
-				end
-			end
-		end
-		b.Activated:Connect(fn)
+		Comic.button(text, if kind == "yellow" then "leaf" elseif kind == "red" then "tom" else "sky", 25, 50, { Name = text, Position = Comic.at(20, 86 + (n - 1) * 60), Size = Comic.at(310, 50), ZIndex = 5, Parent = card }, fn)
 	end
-	return w, add
+	return { root = card, close = close }, add
 end
 
 function OfHud._openPause(self: any)
@@ -2020,6 +1806,7 @@ function OfHud._confirmLeave(self: any)
 	add("pale", "STAY", function()
 		modal.close()
 	end)
+	self.leaveModal = modal
 end
 
 function OfHud._refreshClock(self: any)
@@ -2044,20 +1831,21 @@ function OfHud._refreshClock(self: any)
 			ticksLeft = math.max(0, state.deployDeadline - state.tick)
 		end
 		local left = if ticksLeft then math.max(if placed then 1 else 0, math.ceil(ticksLeft / 10)) else nil
-		self.spawnTitle.Text = if placed and left then `DEPLOYING IN {left}` else "CHOOSE YOUR STARTING LOCATION"
+		self.spawnTitle.Text = if placed and left then `DEPLOYING IN {left}` else "PICK WHERE TO START"
+		self.clockText.Text, self.clockText.TextColor3 = "0:00", INK -- (not the last match's time)
 		-- A clock tick each second of DEPLOYING IN n.
 		local ticking = if placed and left then left else nil
 		if ticking and ticking ~= self.deployLeft then
 			cue(self, "ui.tick")
 		end
 		self.deployLeft = ticking
-		self.spawnText.Text = if placed then `{verb} elsewhere to move your capital.` else `{verb} any unclaimed land to place your capital.`
+		self.spawnText.Text = if placed then `{verb} somewhere else to move.` else `{verb} any free land.`
 		self.spawnDial.Visible = left ~= nil
 		if left and ticksLeft and total then
 			self.spawnCount.Text = tostring(left)
 			local lit = math.ceil(SPAWN_SEGMENTS * math.clamp(ticksLeft / math.max(1, total), 0, 1))
 			for i, seg in self.spawnRing do
-				seg.BackgroundColor3 = if i <= lit then RED else Color3.fromHex("#4A4A3C")
+				seg.BackgroundColor3 = if i <= lit then RED else INSET
 			end
 		end
 		return
@@ -2136,7 +1924,7 @@ function OfHud._refreshHover(self: any)
 	end
 	local who = if p then p.displayName else "Unclaimed"
 	local tag = if p and p.type == "BOT" then "Tribe" elseif p and p.type == "NATION" then "Nation" else nil
-	self.hoverTitle.Text = `{who}{if tag then `  <font color="#9FB3A6" size="16">{string.upper(tag)}</font>` else ""}  <font color="#9FB3A6">•</font>  {ground}`
+	self.hoverTitle.Text = `{who}{if tag then `  <font color="#6B675A" size="16">{string.upper(tag)}</font>` else ""}  <font color="#6B675A">•</font>  {ground}`
 	local me = state:me()
 	local send = if me then Format.renderTroops(me.troops * self.ratio) else "0"
 	local action: string?, icon, color = nil, "sword", GOOD
@@ -2168,22 +1956,22 @@ end
 -- Notifications -----------------------------------------------------------------------------
 
 local TONE: { [string]: { color: Color3, icon: string } } = {
-	danger = { color = Color3.fromHex("#FF6B5A"), icon = "siren" },
-	good = { color = Color3.fromHex("#7BE08A"), icon = "check" },
-	diplomacy = { color = Color3.fromHex("#C79BFF"), icon = "alliance" },
-	info = { color = Color3.fromHex("#8FB8E8"), icon = "info" },
+	danger = { color = W.red, icon = "siren" },
+	good = { color = W.green, icon = "check" },
+	diplomacy = { color = W.purple, icon = "alliance" },
+	info = { color = W.blue, icon = "info" },
 }
 
 -- A notification's card in its tone (Bruno, 2026-11-02: the whole border
 -- in the colour, with a faint wash of it over the card, not a line down the
 -- left edge; dark since style B).
-local NOTE_TINT = 0.12
+local NOTE_TINT = 0.28
 local function tonedPaper(color: Color3, thickness: number, props: { [string]: any }): ImageLabel
 	local p = paper(props)
 	p.BackgroundColor3 = HudStyle.BG:Lerp(color, NOTE_TINT)
 	local stroke = p:FindFirstChildOfClass("UIStroke") :: UIStroke
-	stroke.Color = color
-	stroke.Thickness = thickness
+	-- (the colour is in the fill; the edge stays ink)
+	stroke.Thickness = math.max(2, thickness)
 	return p
 end
 
@@ -2192,7 +1980,7 @@ end
 -- (a saved credit) or its Robux price. Gone after OFFER_SECONDS, or when
 -- another offer replaces it. `actions.useBoost` does the rest.
 local OFFER_SECONDS = 7
-local BOOST_TITLE = { warChest = "WAR CHEST", rearm = "INSTANT REARM", secondSpawn = "SECOND SPAWN" }
+local BOOST_TITLE = { warChest = "WAR CHEST", rearm = "INSTANT REARM", secondSpawn = "REVIVE" }
 function OfHud.offerBoost(self: any, which: string, line: string)
 	if self.offerSlip then
 		self.offerSlip:Destroy()
@@ -2208,12 +1996,16 @@ function OfHud.offerBoost(self: any, which: string, line: string)
 	local w, h = if phone then 360 else 460, if phone then 64 else 78
 	local slip = Kit.new("ImageLabel", { Name = "BoostOffer", Image = "", BackgroundColor3 = HudStyle.BG, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, if phone then -150 else -190), Size = UDim2.fromOffset(w, h), ZIndex = 30, Parent = self.match })
 	Kit.corner(12).Parent = slip
-	Kit.stroke(Color3.fromHex("#3F9B4F"), 3, 0).Parent = slip
+	Kit.stroke(HudStyle.EDGE, 4, 0).Parent = slip
+	HudStyle.shadow(slip, 6)
 	HudStyle.wash(slip, W.green, 0.08, 0.45)
 	self.offerSlip = slip
+	if self.actions.offered then
+		self.actions.offered()
+	end
 	stencil({ Text = BOOST_TITLE[which] or string.upper(product.name), TextSize = if phone then 20 else 24, TextColor3 = INK, Position = UDim2.fromOffset(12, 6), ZIndex = 31, Parent = slip })
 	typed({ Text = line, TextSize = if phone then 13 else 15, TextColor3 = INK, TextWrapped = true, AutomaticSize = Enum.AutomaticSize.None, Position = UDim2.fromOffset(12, if phone then 30 else 36), Size = UDim2.fromOffset(w - 150, h - (if phone then 32 else 40)), ZIndex = 31, Parent = slip })
-	local buy = Kit.new("ImageButton", { Name = "Buy", AutoButtonColor = false, BackgroundColor3 = Color3.fromHex("#3F9B4F"), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(120, h - 18), ZIndex = 31, Parent = slip })
+	local buy = Kit.new("ImageButton", { Name = "Buy", AutoButtonColor = false, BackgroundColor3 = W.green, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(120, h - 18), ZIndex = 31, Parent = slip })
 	Kit.corner(5).Parent = buy
 	local row = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 32, Parent = buy })
 	Kit.list(Enum.FillDirection.Horizontal, 6, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = row
@@ -2223,6 +2015,21 @@ function OfHud.offerBoost(self: any, which: string, line: string)
 		Kit.new("ImageLabel", { BackgroundTransparency = 1, Image = UiAssets.robux, Size = UDim2.fromOffset(22, 22), LayoutOrder = 1, ZIndex = 32, Parent = row })
 		stencil({ Text = tostring(LivePrices.of(product.key)), TextSize = if phone then 22 else 26, TextColor3 = C.sheet, LayoutOrder = 2, ZIndex = 32, Parent = row })
 	end
+	-- A red X on the corner (Bruno, 2026-12-25), its touch area bigger than it is.
+	-- It only closes this one: the next time it would help, it is offered again.
+	local close = Kit.new("TextButton", { Name = "Close", Text = "", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, 4, 0, -4), Size = UDim2.fromOffset(44, 44), ZIndex = 33, Parent = slip })
+	local knob = Kit.new("Frame", { BackgroundColor3 = Color3.fromRGB(245, 38, 31), BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(30, 30), ZIndex = 33, Parent = close })
+	Kit.corner(15).Parent = knob
+	Kit.stroke(HudStyle.EDGE, 3, 0).Parent = knob
+	stencil({ Text = "X", TextSize = 20, TextColor3 = Color3.new(1, 1, 1), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ZIndex = 34, Parent = knob })
+	Dossier.clicky(close, 1.12)
+	close.Activated:Connect(function()
+		Dossier.click()
+		slip:Destroy()
+		if self.offerSlip == slip then
+			self.offerSlip = nil
+		end
+	end)
 	Dossier.clicky(buy, 1.04)
 	buy.Activated:Connect(function()
 		Dossier.click()
@@ -2316,7 +2123,7 @@ end
 
 function OfHud._expireNotes(self: any)
 	-- Not over the result card (2026-11-10 review: they showed behind it).
-	local hide = self.win.Visible
+	local hide = self.result:visible()
 	if self.notesHost.Visible == hide then
 		self.notesHost.Visible = not hide
 	end
@@ -2355,6 +2162,7 @@ function OfHud.destroy(self: any)
 		self.countConn = nil
 	end
 	self:_closePause()
+	self.result:destroy()
 	self.match:Destroy()
 end
 

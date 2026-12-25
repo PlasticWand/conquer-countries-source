@@ -4,10 +4,10 @@
 -- showing one cell of a page. Arsenal cards with a dossier photo (Bruno,
 -- 2026-10-27: "pinned recon photo") show that instead.
 
+local Dossier = require(script.Parent.Dossier)
 local FlagArt = require(script.Parent.FlagArt)
 local Kit = require(script.Parent.Kit)
 local StoreArt = require(script.Parent.StoreArt)
-local UiAssets = require(script.Parent.UiAssets)
 
 local Art = {}
 
@@ -105,10 +105,11 @@ local PHOTOS: { [string]: string } = {
 }
 
 function Art.card(id: string, props: { [string]: any }): ImageLabel
-	local photo = UiAssets.dossier[PHOTOS[id] or ""]
-	if photo and photo ~= "" then
+	local photo = Dossier.comic(PHOTOS[id] or "")
+	if photo then
 		local label = cellImage(photo, 0, 0, 0, 0, props)
 		label.ImageRectSize = Vector2.zero
+		label.ScaleType = Enum.ScaleType.Fit
 		return label
 	end
 	local cell = StoreArt.cards[id]

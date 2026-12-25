@@ -17,8 +17,8 @@ export type Settings = {
 	selectBeforeAttack: boolean,
 	-- Nation names on the map (Bruno, 2026-10-28, after RoWorld).
 	territoryLabels: boolean,
-	-- The pops while your land grows (Bruno, 2026-10-30): "pop" (UI Cute
-	-- Pop), "suction" (Suction Pop 4) or "off".
+	-- The pops while your land grows: "pop" (a soft bubble pop), "suction" (a
+	-- soft wooden tap since 2026-12-24; the saved name stays) or "off".
 	expandSound: string,
 }
 

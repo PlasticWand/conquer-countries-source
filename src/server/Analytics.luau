@@ -30,12 +30,24 @@
 --   "Store"  a shop visit (session: one per window opened): Opened (field 1:
 --            the window), Prompted (field 1: the product), Purchased (a
 --            developer product or the 2x Stars pass granted in that visit).
+--   "Match flow" (2026-12-24, beside "Match", which stays as it was): Match
+--            started, Spawned, First attack, Match finished, Next match. No
+--            time steps: Roblox counts a skipped step as done, so "Played 10
+--            min" counted players knocked out before it. Next match: another
+--            one started within NEXT_S of the result on this server, or PLAY
+--            AGAIN pressed on a public one.
+--   "First match" (2026-12-25): the tutorial's match, after its steps opened
+--            the rest of the game: Started, Steps over (done or skipped),
+--            Night fell, Card picked, Match finished.
 -- Custom events: SecondsToFirstAttack (first match), LeftBeforeFirstAttack
 -- (seconds into a match a player left without ever attacking in it; only for
 -- match members, never a hub's teleports), MatchMinutes, Placement,
 -- TutorialSkippedAtStep, TutorialPassedOver (a step passed over, not done),
 -- LeftMatchAlive (minutes alive in a match left before its result; since
 -- 2026-12-24 with fields: map, kind, and land share with "attacked"/"calm").
+-- Since 2026-12-24 also: LoadSeconds (field 1: the device), RewardedAdOffer
+-- (field 1: shown or tapped), DoctrinePick (field 1: the card, 2: how the
+-- match ended), WondersTaken and NightsSeen (field 1: how it ended).
 -- Server health (2026-11-15 review: Creator Hub's server heartbeat P10 read
 -- about 5), once a minute per running match, logged against one of its
 -- players: ServerFps (this server's Heartbeat rate over the minute),
@@ -78,14 +90,17 @@ Analytics.STEPS = {
 }
 
 Analytics.MATCH_FUNNEL = { "Match started", "Spawned", "First attack", "Played 3 min", "Played 10 min", "Match finished" }
+Analytics.FLOW = { "Match started", "Spawned", "First attack", "Match finished", "Next match" }
+Analytics.FIRST = { "Started", "Steps over", "Night fell", "Card picked", "Match finished" }
+Analytics.NEXT_S = 180
 Analytics.STORE_FUNNEL = { "Opened", "Prompted", "Purchased" }
 -- The windows and in-match spots a Store visit can start from.
-Analytics.STORE_PLACES = { locker = true, arsenal = true, flags = true, general = true, starter = true, unlock = true, shop = true, pass = true }
+Analytics.STORE_PLACES = { locker = true, arsenal = true, flags = true, general = true, starter = true, unlock = true, shop = true, pass = true, match = true }
 -- The Shop's shelves (2026-11-23), logged as ShopShelf when one is opened.
 Analytics.SHOP_SHELVES = { featured = true, weapons = true, crates = true, flags = true, boosts = true }
 
 -- `matchStartedAt`: the os.clock() its current match started; nil outside one.
-type Session = { joinedAt: number, attacked: boolean, matchStartedAt: number? }
+type Session = { joinedAt: number, attacked: boolean, matchStartedAt: number?, finished: string?, finishedAt: number? }
 local sessions: { [Player]: Session } = {}
 local shopVisits: { [Player]: string } = {}
 
@@ -107,6 +122,10 @@ end
 
 local function matchStep(player: Player, matchId: string, n: number)
 	funnel(player, "Match", matchId, n, Analytics.MATCH_FUNNEL[n])
+end
+
+local function flow(player: Player, matchId: string, n: number)
+	funnel(player, "Match flow", matchId, n, Analytics.FLOW[n])
 end
 
 local function step(player: Player, id: string)
@@ -170,6 +189,11 @@ function Analytics.left(player: Player)
 	shopVisits[player] = nil
 end
 
+-- Step `n` of the tutorial match's own funnel (FIRST).
+function Analytics.firstMatch(player: Player, matchId: string, n: number)
+	funnel(player, "First match", matchId, n, Analytics.FIRST[n])
+end
+
 -- A match `matchId` started with `before` matches already played.
 function Analytics.matchStarted(player: Player, before: number, matchId: string)
 	local s = sessions[player]
@@ -177,6 +201,7 @@ function Analytics.matchStarted(player: Player, before: number, matchId: string)
 		s = { joinedAt = os.clock(), attacked = false }
 		sessions[player] = s
 	end
+	Analytics.again(player)
 	s.matchStartedAt = os.clock()
 	s.attacked = false
 	if before == 0 then
@@ -185,6 +210,18 @@ function Analytics.matchStarted(player: Player, before: number, matchId: string)
 		step(player, "second")
 	end
 	matchStep(player, matchId, 1)
+	flow(player, matchId, 1)
+end
+
+-- On to another match soon after a result: the finished one's last step.
+function Analytics.again(player: Player)
+	local s = sessions[player]
+	if s and s.finished and os.clock() - (s.finishedAt or 0) <= Analytics.NEXT_S then
+		flow(player, s.finished, 5)
+	end
+	if s then
+		s.finished = nil
+	end
 end
 
 -- The rest are once per match; the caller remembers what it logged.
@@ -193,6 +230,7 @@ function Analytics.spawned(player: Player, before: number, matchId: string)
 		step(player, "spawned")
 	end
 	matchStep(player, matchId, 2)
+	flow(player, matchId, 2)
 end
 
 function Analytics.attacked(player: Player, before: number, secondsIntoMatch: number, matchId: string)
@@ -205,6 +243,7 @@ function Analytics.attacked(player: Player, before: number, secondsIntoMatch: nu
 		step(player, "attack")
 	end
 	matchStep(player, matchId, 3)
+	flow(player, matchId, 3)
 end
 
 -- Alive `minutes` (3 or 10) in a match.
@@ -228,6 +267,11 @@ function Analytics.matchFinished(player: Player, before: number, minutes: number
 			step(player, "finished")
 		end
 		matchStep(player, matchId, 6)
+		flow(player, matchId, 4)
+		local done = sessions[player]
+		if done then
+			done.finished, done.finishedAt = matchId, os.clock()
+		end
 	else
 		local value = math.floor(minutes * 10) / 10
 		trace(`custom LeftMatchAlive = {value} ({if left then `{left.map}, {left.kind}, {left.state}` else "?"})`)
@@ -283,6 +327,49 @@ function Analytics.tutorialStep(player: Player, matchId: string, n: number, name
 	funnel(player, "Tutorial", matchId, n, name)
 	if passed then
 		custom(player, "TutorialPassedOver", n)
+	end
+end
+
+-- A custom event with up to two fields.
+local function noted(player: Player, name: string, value: number, one: string, two: string?)
+	trace(`custom {name} = {value} ({one}{if two then `, {two}` else ""})`)
+	if not ENABLED then
+		return
+	end
+	pcall(function()
+		local fields: { [string]: string } = { [Enum.AnalyticsCustomFieldKeys.CustomField01.Name] = one }
+		if two then
+			fields[Enum.AnalyticsCustomFieldKeys.CustomField02.Name] = two
+		end
+		AnalyticsService:LogCustomEvent(player, name, value, fields)
+	end)
+end
+
+-- Seconds from the loading page to a map the player can use.
+local DEVICES = { phone = true, tablet = true, computer = true, console = true }
+function Analytics.loaded(player: Player, seconds: number, device: string)
+	if DEVICES[device] and seconds == seconds and seconds >= 0 and seconds < 600 then
+		noted(player, "LoadSeconds", math.floor(seconds * 10) / 10, device)
+	end
+end
+
+-- The end page's stars for an ad: shown, or tapped.
+function Analytics.adOffer(player: Player, tapped: boolean)
+	noted(player, "RewardedAdOffer", 1, if tapped then "tapped" else "shown")
+end
+
+-- What Conquest's own rules did in a match that ended for this player:
+-- their cards, the wonders they took and the nights they saw. `ended`: won,
+-- lost, or left.
+function Analytics.extras(player: Player, picks: { string }, wonders: number?, nights: number?, ended: string)
+	for _, id in picks do
+		noted(player, "DoctrinePick", 1, id, ended)
+	end
+	if wonders then
+		noted(player, "WondersTaken", wonders, ended)
+	end
+	if nights then
+		noted(player, "NightsSeen", nights, ended)
 	end
 end
 

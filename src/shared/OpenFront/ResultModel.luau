@@ -102,6 +102,16 @@ local function teamTiles(state: any, team: string): number
 	return tiles
 end
 
+-- Who won by keeping the wonders until the countdown ran out, or nil when the
+-- match was won another way (WondersExecution leaves its countdown standing).
+local function wondersWinner(state: any): any?
+	local c = state.extras and state.extras.countdown
+	if c == nil or (state.tick or 0) < c.endsAt then
+		return nil
+	end
+	return state.players[c.holder]
+end
+
 -- The card for a decided match ("won"/"lost"), or for your death ("died",
 -- `seconds` = when you fell).
 function ResultModel.card(state: any, died: boolean, seconds: number, landTotal: number): Card
@@ -117,6 +127,8 @@ function ResultModel.card(state: any, died: boolean, seconds: number, landTotal:
 		}
 	end
 	local player, team = ResultModel.winner(state)
+	local keeper = wondersWinner(state)
+	local need = if keeper then state.extras.need else 0
 	if team ~= nil then
 		local mine = me ~= nil and me.team ~= nil and tostring(me.team) == team
 		local land = share(teamTiles(state, team) / landTotal)
@@ -125,7 +137,10 @@ function ResultModel.card(state: any, died: boolean, seconds: number, landTotal:
 			kicker = "MATCH COMPLETE",
 			title = if mine then "VICTORY" else "DEFEAT",
 			stamp = if mine then "MISSION ACCOMPLISHED" else "MISSION FAILED",
-			sub = if mine then `Your team won with {land} of the land.` else `{team} team won with {land} of the land.`,
+			sub = if keeper and mine then (if keeper == me then `You held {need} wonders. Your team wins!` else `{keeper.displayName or keeper.name} held {need} wonders. Your team wins!`)
+				elseif keeper then `{team} team won by holding {need} wonders.`
+				elseif mine then `Your team won with {land} of the land.`
+				else `{team} team won with {land} of the land.`,
 			team = team,
 		}
 	end
@@ -136,11 +151,15 @@ function ResultModel.card(state: any, died: boolean, seconds: number, landTotal:
 			kicker = "MATCH COMPLETE",
 			title = "VICTORY",
 			stamp = "MISSION ACCOMPLISHED",
-			sub = `You conquered the world with {share((me :: any).tiles / landTotal)} of the land.`,
+			sub = if keeper
+				then `You held {need} wonders. The world is yours!`
+				else `You conquered the world with {share((me :: any).tiles / landTotal)} of the land.`,
 		}
 	end
 	local name = if player then player.displayName or player.name else "Someone"
-	local land = if player then ` with {share(player.tiles / landTotal)} of the land` else ""
+	local land = if keeper then ` by holding {need} wonders`
+		elseif player then ` with {share(player.tiles / landTotal)} of the land`
+		else ""
 	return {
 		kind = "lost",
 		kicker = "MATCH COMPLETE",

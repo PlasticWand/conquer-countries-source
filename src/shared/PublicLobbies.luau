@@ -98,9 +98,10 @@ export type TakeSpec = {
 
 export type Demand = { rate: number, size: number }
 
--- The kinds a join of `kind` may seat in: a free-for-all join takes World's
--- lobbies too (the soonest that fits wins); World, Blitz and team joins only
--- their own.
+-- The kinds a join of `kind` may seat in, first choice first: a free-for-all
+-- join falls back on World's lobbies when none of its own has room (never
+-- before: a click on Africa must not open World; Bruno, 2026-12-25). World,
+-- Blitz and team joins take only their own.
 function PublicLobbies.takesFrom(kind: string): { string }
 	if kind == PublicLobbies.KIND_FFA then
 		return { PublicLobbies.KIND_FFA, PublicLobbies.KIND_WORLD }

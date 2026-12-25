@@ -22,6 +22,7 @@
 --   units[i].constructionStartTick: when construction started
 
 local EngineConfig = require(script.Parent.EngineConfig)
+local Extras = require(script.Parent.Extras)
 local MotionPlanResolver = require(script.Parent.MotionPlanResolver)
 local Replication = require(script.Parent.Replication)
 local Signal = require(script.Parent.Parent.Signal)
@@ -321,6 +322,8 @@ local function rebind(self: ClientState, snap: { [string]: any })
 	self.diplomacy = snap.diplomacy or { alliances = {}, incoming = {}, outgoing = {} }
 	self.costs = snap.costs or {}
 	self.arsenal = snap.arsenal
+	;(self :: any).doctrine = snap.doctrine
+	;(self :: any).extras = snap.extras
 	self.RosterChanged:Fire(roster)
 	self.StatsChanged:Fire()
 	self.RelationsChanged:Fire(related)
@@ -378,6 +381,8 @@ function ClientState.applySnapshot(self: ClientState, snap: { [string]: any }, i
 	self.costs = snap.costs or {}
 	-- Conquest's Arsenal (private): { weapons, reinforceReadyAt } or nil.
 	self.arsenal = snap.arsenal
+	;(self :: any).doctrine = snap.doctrine
+	;(self :: any).extras = snap.extras
 	self.ready = true
 	self.Snapshot:Fire()
 end
@@ -408,8 +413,16 @@ function ClientState.applyDelta(self: ClientState, delta: { [string]: any })
 		self.gold = delta.gold
 		self.StatsChanged:Fire()
 	end
+	if delta.doctrine ~= nil then
+		(self :: any).doctrine = delta.doctrine
+	end
 	if delta.arsenal ~= nil then
 		self.arsenal = delta.arsenal
+	end
+	if delta.extras ~= nil then
+		(self :: any).extras = delta.extras
+	elseif delta.extrasMoves ~= nil and (self :: any).extras ~= nil then
+		(self :: any).extras = Extras.applyMoves((self :: any).extras, delta.extrasMoves)
 	end
 	if delta.costs ~= nil then
 		self.costs = delta.costs

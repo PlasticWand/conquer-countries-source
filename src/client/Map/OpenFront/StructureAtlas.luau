@@ -110,10 +110,11 @@ end
 local function mobilePixels(entry: any): buffer
 	if not source then source=Atlas.rgba() end
 	local pixels=buffer.create(15*15*4)
+	local sx,sy,_,bandHeight=Atlas.unitRect(entry.column,0)
 	for y=0,12 do for x=0,12 do
 		local r,g,b,a=0,0,0,0
 		for band=0,3 do
-			local alpha=buffer.readu8(source :: buffer,((band*13+y)*Atlas.width+entry.column*13+x)*4+3)/255
+			local alpha=buffer.readu8(source :: buffer,((sy+band*bandHeight+y)*Atlas.width+sx+x)*4+3)/255
 			local c=entry.colors[band+1]
 			r,g,b=c.R*alpha+r*(1-alpha),c.G*alpha+g*(1-alpha),c.B*alpha+b*(1-alpha)
 			a=alpha+a*(1-alpha)

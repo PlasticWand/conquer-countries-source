@@ -49,6 +49,8 @@ function Root.new(): any
 		Name = "ConquestUi",
 		ResetOnSpawn = false,
 		ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets,
+		-- (a full comic page is drawn past the safe area, to the glass)
+		ClipToDeviceSafeArea = false,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		DisplayOrder = 10,
 	}) :: ScreenGui

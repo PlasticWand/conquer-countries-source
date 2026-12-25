@@ -1,13 +1,12 @@
 --!strict
 -- Ported from RoWorld 2be8efb (src/client/UI/TitleScreen.luau, the queue card), © lukechatton and contributors, AGPL-3.0. Modified for Conquest.
 --
--- The waiting room on a public match's own server (Bruno, 2026-11-04: the
--- second menu after JOIN looked like being moved to another menu server). In
--- the dossier look: the lobby's field map fills the desk behind, the map's
--- name on a torn paper strip, the countdown in hazard yellow, who is here on
--- a pinned note, and LEAVE. After the match it says it is taking you back to
--- the lobby (with BACK TO LOBBY if the teleport hasn't happened after a
--- while). The words come from Shared/WaitingRoom; this only lays them out.
+-- The waiting room on a public match's own server (Bruno, 2026-11-04; a comic
+-- page since 2026-12-24, the mock-up "Public match: waiting room"): the map
+-- big at the left, the countdown, who is here, and LEAVE. After the match it
+-- says it is taking you back to the lobby (with BACK TO LOBBY if the teleport
+-- hasn't happened after a while). The words come from Shared/WaitingRoom;
+-- this only lays them out.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -16,12 +15,10 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapCatalog = require(Shared.MapCatalog)
 local Model = require(Shared.WaitingRoom)
 
-local Dossier = require(script.Parent.Parent.Dossier)
+local Comic = require(script.Parent.Parent.Comic)
 local Kit = require(script.Parent.Parent.Kit)
-local Theme = require(script.Parent.Parent.Theme)
-local MainMenu = require(script.Parent.MainMenu)
 
-local C = Theme.color
+local at, px = Comic.at, Comic.px
 
 local WaitingRoom = {}
 WaitingRoom.__index = WaitingRoom
@@ -30,10 +27,6 @@ export type Actions = {
 	leave: () -> (),
 	retry: () -> (),
 }
-
--- The box is laid out in phone canvas units (540 tall) and grown on desktop.
-local BOX_W, BOX_H = 860, 470
-local DESKTOP_GROW = 1.55
 
 local function folderOf(mapType: string?): string?
 	if mapType == nil then
@@ -47,84 +40,90 @@ local function folderOf(mapType: string?): string?
 	return nil
 end
 
-function WaitingRoom.new(host: Frame, root: any, actions: Actions)
-	local frame = Kit.new("Frame", { Name = "WaitingRoom", BackgroundColor3 = C.desk, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), ZIndex = 30, Visible = false, Parent = host })
+-- What the layout depends on.
+local function shape(): string
+	local w, h = Comic.screen()
+	return `{math.round(w)}x{math.round(h)}`
+end
+
+-- Lays it out for the screen it is on (again when that changes: it can be
+-- built before the window has its size).
+function WaitingRoom._build(self: any)
+	local actions = self.actions
+	local was = self.frame ~= nil and self.frame.Visible
+	if self.frame then
+		self.frame:Destroy()
+	end
+	self.builtFor = shape()
+	local frame = Kit.new("Frame", { Name = "WaitingRoom", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 30, Visible = was, Parent = self.host })
 	-- Swallow clicks so the menu under it never reacts.
-	Kit.new("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 30, AutoButtonColor = false, Parent = frame })
-	local mapHolder = Kit.new("Frame", { Name = "Map", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 30, Parent = frame })
-	Kit.new("Frame", { Name = "Shade", BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.45, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), ZIndex = 31, Parent = frame })
+	Kit.new("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), AutoButtonColor = false, Parent = frame })
+	Comic.page(frame, 1)
+	local W, H = Comic.screen()
+	local bw, bh = math.min(W - 40, 900), math.min(H - 90, 380)
+	local box = Kit.new("Frame", { Name = "Box", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, px(18)), Size = at(bw, bh), ZIndex = 2, Parent = frame })
 
-	local box = Kit.new("Frame", { Name = "Box", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(BOX_W, BOX_H), ZIndex = 32, Parent = frame })
-	local grow = Kit.new("UIScale", { Parent = box }) :: UIScale
-
-	-- The map's name on the torn paper strip, the kind of match above it.
-	local strip = Dossier.sheet("ImageLabel", "header_paper", "tex_paper", C.sheet, { Name = "Title", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0), Size = UDim2.fromOffset(BOX_W, 132), ZIndex = 32, Parent = box })
-	Dossier.art("star_stamp", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -70, 0.5, 0), Size = UDim2.fromOffset(84, 84), ImageTransparency = 0.72, Rotation = -10, ZIndex = 32, Parent = strip })
-	local kicker = Dossier.typed({ Text = "", TextColor3 = C.stamp, TextSize = 20, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 22), ZIndex = 33, Parent = strip })
-	local title = Dossier.stencil({ Text = "", TextSize = 54, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 12), ZIndex = 33, Parent = strip })
+	-- The map, its name along the foot.
+	local leftW = bw * 0.5
+	local mapCard = Comic.card("Frame", "sky", { Name = "MapCard", Size = at(leftW, bh), Parent = box }, 7)
+	local ink = math.max(2, px(4))
+	local mapHolder = Kit.new("Frame", { Name = "Map", BackgroundTransparency = 1, Position = UDim2.fromOffset(ink, ink), Size = UDim2.new(1, -2 * ink, 1, -px(74)), ZIndex = 4, Parent = mapCard })
+	local title = Comic.title({ Name = "Title", Text = "", TextColor3 = Color3.new(1, 1, 1), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 1, -px(44)), ZIndex = 5, Parent = mapCard }, 32)
+	local kicker = Comic.small({ Name = "Kicker", Text = "", TextColor3 = Color3.new(1, 1, 1), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 1, -px(17)), ZIndex = 5, Parent = mapCard }, 14)
 
 	-- The countdown.
-	local status = Dossier.typed({ Text = "", TextColor3 = C.sheet, TextSize = 24, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0, BOX_W / 2, 0, 148), ZIndex = 32, Parent = box })
-	local clock = Dossier.stencil({ Text = "", TextColor3 = C.hazard, TextSize = 76, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0, BOX_W / 2, 0, 178), ZIndex = 32, Parent = box })
+	local x, w = leftW + 18, bw - leftW - 18
+	local clockCard = Comic.card("Frame", "tang", { Name = "Clock", Position = at(x, 0), Size = at(w, 124), Parent = box }, 6)
+	local status = Comic.small({ Name = "Status", Text = "", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, px(24)), ZIndex = 4, Parent = clockCard }, 18)
+	local clock = Comic.title({ Name = "Time", Text = "", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, px(76)), ZIndex = 4, Parent = clockCard }, 66)
 
-	-- Who is here, on a pinned note.
-	local note = Dossier.surface("ImageLabel", "tex_paper", C.sheet, { Name = "Players", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0, BOX_W / 2, 0, 272), Size = UDim2.fromOffset(700, 96), Rotation = -0.6, ZIndex = 32, Parent = box })
-	Kit.stroke(C.sheetLine, 1.5, 0).Parent = note
-	Dossier.art("pin", { AnchorPoint = Vector2.new(0.5, 0.75), Position = UDim2.new(0.5, 0, 0, 4), Size = UDim2.fromOffset(20, 28), ZIndex = 34, Parent = note })
-	local count = Dossier.stencil({ Text = "", TextSize = 28, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), ZIndex = 33, Parent = note })
-	local names = Dossier.typed({ Text = "", TextColor3 = C.inkBlack, TextSize = 19, TextWrapped = true, AutomaticSize = Enum.AutomaticSize.None, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 50), Size = UDim2.new(1, -40, 0, 40), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 33, Parent = note })
+	-- Who is here.
+	local note = Comic.card("Frame", "paper", { Name = "Players", Position = at(x, 140), Size = at(w, bh - 140 - 78), Parent = box }, 6)
+	local count = Comic.title({ Name = "Count", Text = "", Position = at(18, 12), ZIndex = 4, Parent = note }, 26)
+	local names = Comic.small({ Name = "Names", Text = "", TextWrapped = true, AutomaticSize = Enum.AutomaticSize.None, TextTruncate = Enum.TextTruncate.AtEnd, TextYAlignment = Enum.TextYAlignment.Top, Position = at(18, 46), Size = UDim2.new(1, -px(36), 1, -px(56)), ZIndex = 4, Parent = note }, 16)
 
 	-- LEAVE (before the match) or BACK TO LOBBY (a return teleport that hasn't
-	-- happened): one plate, at least 44 px tall on a phone.
-	local button = Dossier.rivetPlate(box, "LEAVE", 26, false, { Name = "Leave", Position = UDim2.new(0, BOX_W / 2, 0, 420), Size = UDim2.fromOffset(240, 64), ZIndex = 33, Parent = box })
-	local buttonLabel = button:FindFirstChild("Label") :: TextLabel?
-	for _, d in button:GetDescendants() do
-		if d:IsA("GuiObject") then
-			d.ZIndex = 34
-		end
-	end
-	local small = Dossier.typed({ Text = "", TextSize = 16, TextColor3 = C.sheetLine, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -14), ZIndex = 32, Parent = frame })
-
-	local self = setmetatable({
-		frame = frame,
-		root = root,
-		mapHolder = mapHolder,
-		mapFor = nil :: string?,
-		grow = grow,
-		kicker = kicker,
-		title = title,
-		status = status,
-		clock = clock,
-		note = note,
-		count = count,
-		names = names,
-		button = button,
-		buttonLabel = buttonLabel,
-		small = small,
-		room = nil :: Model.Room?,
-		roomAt = os.clock(),
-		returningAt = nil :: number?,
-		connections = {} :: { RBXScriptConnection },
-		paintAt = 0,
-	}, WaitingRoom)
-
-	table.insert(self.connections, button.Activated:Connect(function()
+	-- happened).
+	local plate, buttonLabel = Comic.button("LEAVE", "tom", 28, 60, { Name = "Leave", Position = at(x, bh - 62), Size = at(w, 60), Parent = box }, function()
 		if self.returningAt then
 			self.returningAt = os.clock() -- the retry restarts the wait
 			actions.retry()
 		elseif self.room ~= nil or self.frame.Visible then
 			actions.leave()
 		end
-	end))
-	local function layout()
-		grow.Scale = if root.compact then 1 else DESKTOP_GROW
-	end
-	layout()
+	end)
+	local button = plate.root
+	local small = Comic.small({ Name = "Note", Text = "", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -px(10)), ZIndex = 3, Parent = frame }, 13)
+
+	self.frame, self.mapHolder, self.mapFor = frame, mapHolder, nil
+	self.kicker, self.title, self.status, self.clock = kicker, title, status, clock
+	self.note, self.count, self.names, self.small = note, count, names, small
+	self.button, self.buttonLabel = button, buttonLabel
+end
+
+function WaitingRoom.new(host: Frame, root: any, actions: Actions)
+	local self: any = setmetatable({
+		host = host,
+		root = root,
+		actions = actions,
+		room = nil :: Model.Room?,
+		roomAt = os.clock(),
+		returningAt = nil :: number?,
+		connections = {} :: { RBXScriptConnection },
+		paintAt = 0,
+	}, WaitingRoom)
+	self:_build()
 	if root.Changed then
-		table.insert(self.connections, root.Changed.Event:Connect(layout))
+		table.insert(self.connections, root.Changed.Event:Connect(function()
+			if shape() ~= self.builtFor then
+				self:_build()
+				self:_setMap(if self.room then (self.room :: any).mapType else nil)
+				self:_paint()
+			end
+		end))
 	end
 	table.insert(self.connections, RunService.Heartbeat:Connect(function()
-		if frame.Visible and os.clock() - self.paintAt >= 0.2 then
+		if self.frame.Visible and os.clock() - self.paintAt >= 0.2 then
 			self:_paint()
 		end
 	end))
@@ -141,7 +140,7 @@ function WaitingRoom._setMap(self: any, mapType: string?)
 		c:Destroy()
 	end
 	if folder then
-		MainMenu.fieldMap(folder, { Size = UDim2.fromScale(1, 1), ZIndex = 30, Parent = self.mapHolder })
+		Comic.map(folder, { Size = UDim2.fromScale(1, 1), Parent = self.mapHolder })
 	end
 end
 
@@ -151,7 +150,7 @@ function WaitingRoom._paint(self: any)
 		then Model.returning(os.clock() - self.returningAt)
 		else Model.view(self.room, os.clock() - self.roomAt)
 	self.kicker.Text = v.kicker
-	self.title.Text = v.title
+	self.title.Text = string.upper(v.title)
 	self.status.Text = v.status
 	self.clock.Text = v.clock or ""
 	self.clock.Visible = v.clock ~= nil
@@ -163,7 +162,6 @@ function WaitingRoom._paint(self: any)
 	if self.buttonLabel then
 		self.buttonLabel.Text = if v.retry then "BACK TO LOBBY" else "LEAVE"
 	end
-	self.button.Size = UDim2.fromOffset(if v.retry then 320 else 240, 64)
 end
 
 -- The server's room (nil fields: the lobby isn't found yet).

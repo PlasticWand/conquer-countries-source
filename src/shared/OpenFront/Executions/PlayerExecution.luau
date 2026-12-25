@@ -1030,7 +1030,8 @@ function PlayerExecution._getCapturingPlayer(self: PlayerExecution, cluster: { n
 			local ownerId = map:ownerID(nbuf[i])
 			if ownerId ~= 0 and ownerId ~= me then
 				local owner = mg:playerBySmallID(ownerId)
-				if not owner:isFriendly(player) then
+				-- (the night's zombies never annex anyone: NightExecution)
+				if not owner:isFriendly(player) and not (owner :: any).isZombie then
 					if counts[owner] == nil then
 						counts[owner] = 0
 						table.insert(order, owner)

@@ -44,6 +44,22 @@ return function(t)
 		t.eq(ResultModel.card(state("nat00004", 1), false, 0, 1000).sub, "Nation France won with 5.0% of the land.")
 	end)
 
+	t.test("a win by holding the wonders says so, to the winner, their team and the losers", function()
+		local function held(winner: any, you: number, holder: number, endsAt: number): string
+			local s = state(winner, you)
+			s.tick = 900
+			s.extras = { need = 5, countdown = { id = "x", holder = holder, endsAt = endsAt } }
+			return ResultModel.card(s, false, 0, 1000).sub
+		end
+		t.eq(held("bea00002", 2, 2, 900), "You held 5 wonders. The world is yours!")
+		t.eq(held("bea00002", 1, 2, 900), "Bea won by holding 5 wonders.")
+		t.eq(held("Red", 2, 2, 900), "You held 5 wonders. Your team wins!")
+		t.eq(held("Red", 1, 2, 900), "Bea held 5 wonders. Your team wins!")
+		t.eq(held("Red", 3, 2, 900), "Red team won by holding 5 wonders.")
+		-- Won with land while the countdown was still running.
+		t.eq(held("bea00002", 2, 2, 1200), "You conquered the world with 50.0% of the land.")
+	end)
+
 	t.test("death: ELIMINATED with the time you fell", function()
 		local c = ResultModel.card(state(nil, 1), true, 252, 1000)
 		t.eq(c.kind, "died")

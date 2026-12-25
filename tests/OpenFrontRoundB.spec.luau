@@ -321,6 +321,8 @@ t.test('missile moves never use ground pose-only, cross cells on Missiles and re
    for id,u in s.units do
     local v=r.scene.unitViews[id];local expected=Visual.unit(u,384,r.camera.scale,fraction,true)
     assert(v.root.Parent==r.scene.layers.Missiles,'confirmed move changed pass')
+    local size=(if u.type=='Mega Nuke' then 17 else 13)*64
+    assert(v.root.Size.X.Offset==size and v.root.Size.Y.Offset==size,'wrong missile extent')
     assert(math.abs(v.worldX-expected.x)<.00001,'first post-tick frame snapped ahead')
     assert(math.abs(v.root.Position.X.Scale-(expected.x+.5)/384)<.00001)
    end
@@ -405,9 +407,14 @@ t.test('all store bit grids/scale sample correctly; second shades contrast on li
  Core.setRoster(c,{{id='a',smallID=1,playerType='HUMAN',pattern=skins.mask('s_stripes'),cosmetics={pattern={colorPalette={primaryColor='#112233',secondaryColor='#abcdef'}}}}})
  assert(c.palette[1].secondary.r==171/255 and c.palette[1].secondary.b==239/255);Core.destroy(c)
 end)
-t.test('Mega Nuke uses Atom sprite/interpolation, config radii, nuke trails/status and impact/interception FX',function()
+t.test('Mega Nuke has its own larger sprite, interpolation, config radii, nuke trails/status and impact/interception FX',function()
  local u={id=1,type='Mega Nuke',owner=2,tile=10,lastTile=8,targetTile=60,active=true}
- local v=Visual.unit(u,64,1,.5);assert(v.column==3 and v.x==9 and v.missile and v.flicker and Visual.isSmoothed(u.type))
+ for _,zoom in {.5,1,4} do
+  local v=Visual.unit(u,64,zoom,.5)
+  local hydrogen=Visual.unit({type='Hydrogen Bomb',tile=10},64,zoom,.5)
+  assert(v.column==14 and v.x==9 and v.missile and v.flicker and Visual.isSmoothed(u.type))
+  assert(hydrogen.column==4 and hydrogen.size==13*zoom and v.size==17*zoom and v.size>hydrogen.size)
+ end
  local t=Visual.telegraph(u,64,0,0,{nukeMagnitudes=function(_,kind)assert(kind=='Mega Nuke');return {inner=25,outer=61}end})
  assert(t.inner==25 and t.outer==61)
  local trail=H.require(root.TrailManager).new(64,64);trail:update({[1]=u},{1},{[1]=true});assert(trail.values[8]==4098)
@@ -418,6 +425,44 @@ t.test('Mega Nuke uses Atom sprite/interpolation, config radii, nuke trails/stat
  assert(#fx.sprites>0 and #fx.shockwaves==1)
  local intercepted=H.require(root.FxState).new(64);u.reachedTarget=false;intercepted:deadUnit(u,0)
  assert(intercepted.shockwaves[1].radius==40)
+end)
+t.test('Mega Nuke fallback and cached sprite share a wider two-tone mask than Hydrogen',function()
+ local atlas=H.require(root.SpriteAtlas)
+ local pixels=atlas.rgba()
+ local e,s,r=setup()
+ s.units[1]={id=1,type='Mega Nuke',owner=1,tile=10,active=true}
+ e.failMobiles=true;r:attachState(s);step(e,r,.2)
+ local view=r.scene.unitViews[1]
+ assert(not view.composed and #view.parts==4)
+ for band=0,3 do
+  local x,y,w,h=atlas.unitRect(14,band)
+  local part=view.parts[band+1]
+  t.eq(part.ImageRectOffset,rb.Vector2.new(x,y));t.eq(part.ImageRectSize,rb.Vector2.new(w,h))
+  assert(x>=169 and x+w<=192,'overlap with bomber or Airfield')
+ end
+ r:destroy()
+ local cached
+ local cache=H.require(root.StructureAtlas).newMobile(function() return {image=e.instance('EditableImage')} end,function(_,_,_,data) cached=data end)
+ local red,white=rb.Color3.new(1,0,0),rb.Color3.new(1,1,1)
+ cache:acquireMobile(14,{red,white,red,white});assert(cache:prepare(100))
+ local function ink(column,band,x,y)
+  local sx,sy=atlas.unitRect(column,band)
+  return buffer.readu8(pixels,((sy+y)*atlas.width+sx+x)*4+3)>0
+ end
+ local mega,hydrogen,core,rim=0,0,0,0
+ for y=0,12 do for x=0,12 do
+  local a,b=ink(14,0,x,y),ink(14,1,x,y)
+  local offset=((y+1)*15+x+1)*4
+  t.eq(buffer.readu8(cached,offset+3),if a or b then 255 else 0)
+  t.eq(buffer.readu8(cached,offset+1),if b then 255 else 0)
+  if a then core+=1 elseif b then rim+=1 end
+  if y==6 then
+   if a or b then mega+=1 end
+   if ink(4,0,x,y) or ink(4,1,x,y) then hydrogen+=1 end
+  end
+ end end
+ assert(core>0 and rim>0 and mega>hydrogen)
+ cache:destroy()
 end)
 t.test('Mega Nuke preview reads confirmed silo/readiness/magnitudes and draws SAM-intercepted arc',function()
  local e,s,r=setup();s.gold=1e9;s.units[1]={id=1,type='Missile Silo',owner=1,tile=0,level=1,active=true,missileTimerQueue={}}

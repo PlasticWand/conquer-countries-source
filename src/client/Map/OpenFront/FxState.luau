@@ -52,9 +52,17 @@ function Fx.deadUnit(self: any, unit: any, now: number, heading: number?, style:
 	local kind, tile = unit.type, unit.tile
 	local x, y = tile % self.width, math.floor(tile / self.width)
 	local radius = radii[kind]
+	local comic=self.options and self.options.comic
 	if radius then
 		local first=#self.sprites+1
 		local tint=if unit.reachedTarget then Cosmetics.blast(style) else nil
+		-- Keep coherent fallout independent of camera culling / MIRV thinning.
+		if self.options and unit.reachedTarget and not unit.cosmeticPreview then
+			local entry=if #self.impacts>=self.options.maskCap then table.remove(self.impacts,1) else {}
+			entry.tile,entry.kind,entry.start=tile,kind,now
+			table.insert(self.impacts,entry)
+		end
+		if comic then comic:bomb(unit,now,tint); return end
 		if unit.reachedTarget then
 			sprite(self,x,y,0,now)
 			local debrisIndex = 0
@@ -68,8 +76,6 @@ function Fx.deadUnit(self: any, unit: any, now: number, heading: number?, style:
 			end
 			if tint then for i=first,#self.sprites do self.sprites[i].tint=tint end end
 			if self.options and not unit.cosmeticPreview then
-				if #self.impacts>=self.options.maskCap then table.remove(self.impacts,1) end
-				table.insert(self.impacts,{tile=tile,kind=kind,start=now})
 				aftermath(self,x,y,now,self.options.falloutLifetimeMs,radius*.1,true)
 			end
 		else sprite(self,x,y,1,now) end
@@ -79,6 +85,11 @@ function Fx.deadUnit(self: any, unit: any, now: number, heading: number?, style:
 			radius = if unit.reachedTarget then radius * 1.5 else 40,
 			sam = not unit.reachedTarget,tint=tint})
 	elseif kind == 'Warship' then
+		if comic then
+			local e=comic:emit('splash',tile,now,19)
+			if e then e.shipOwner=unit.owner; e.heading=ShipArt.heading(tile,unit.lastTile,self.width,heading) end
+			return
+		end
 		sprite(self,x,y,3,now)
 		local e=sprite(self,x,y,5,now)
 		if e then e.shipOwner=unit.owner; e.shipHeading=ShipArt.heading(tile,unit.lastTile,self.width,heading) end
@@ -86,8 +97,10 @@ function Fx.deadUnit(self: any, unit: any, now: number, heading: number?, style:
 			local smoke=sprite(self,x,y,7,now,true)
 			if smoke then smoke.lifetime=1260; smoke.fadeIn=.05; smoke.fadeOut=.5 end
 		end
-	elseif (kind == 'Shell' and unit.reachedTarget) or (kind == 'Train' and not unit.reachedTarget) then sprite(self,x,y,4,now)
+	elseif (kind == 'Shell' and unit.reachedTarget) or (kind == 'Train' and not unit.reachedTarget) then
+		if comic then comic:emit('hit',tile,now,13) else sprite(self,x,y,4,now) end
 	elseif structures[kind] then
+		if comic then comic:building(tile,now,kind=='Defense Post'); return end
 		local e=sprite(self,x,y,2,now)
 		if kind=='Defense Post' and self.options then
 			if e then e.scale=self.options.defenseExplosionScale end
@@ -234,19 +247,35 @@ function Fx.sampleSprite(effect: any, now: number): (number, number)
 	elseif t > effect.fadeOut then alpha = math.floor((1-t)/(1-effect.fadeOut)*255) end
 	return frame, math.clamp(alpha,0,255) / 255
 end
-function Fx.tick(self: any, now: number)
-	if self.conquestMoment and now-self.conquestMoment.start>=2500 then self.conquestMoment=nil end
-	for _, pool in {self.sprites,self.shockwaves,self.popups} do
-		for i = #pool, 1, -1 do
-			local e = pool[i]
-			if now-e.start >= e.lifetime then
-				if pool==self.sprites and self.options and e.kind>=6 and e.kind<=9 then self.smokeCount-=1 end
-				pool[i] = pool[#pool]; table.remove(pool)
-			end
+local function expire(self:any,pool:{any},now:number)
+	for i = #pool, 1, -1 do
+		local e = pool[i]
+		if now-e.start >= e.lifetime then
+			if pool==self.sprites and self.options and e.kind>=6 and e.kind<=9 then self.smokeCount-=1 end
+			pool[i] = pool[#pool]; table.remove(pool)
 		end
 	end
 end
+function Fx.tick(self: any, now: number)
+	if self.conquestMoment and now-self.conquestMoment.start>=2500 then self.conquestMoment=nil end
+	expire(self,self.sprites,now)
+	expire(self,self.shockwaves,now)
+	expire(self,self.popups,now)
+end
+-- Small, short rings use the existing GUI shockwave pool without blast
+-- sprites, fallout or an extra atlas upload.
+function Fx.extrasRing(self: any,x:number,y:number,now:number,water:boolean)
+	if #self.shockwaves>=8 then return end
+	table.insert(self.shockwaves,{x=x+.5,y=y+.5,start=now,lifetime=450,
+		radius=if water then 5 else 8,extras=true})
+end
+function Fx.clearExtras(self:any)
+	for i=#self.shockwaves,1,-1 do
+		if self.shockwaves[i].extras then table.remove(self.shockwaves,i) end
+	end
+end
 function Fx.clear(self: any)
+	if self.options and self.options.comic then self.options.comic:clear() end
 	table.clear(self.sprites); table.clear(self.shockwaves); table.clear(self.popups); table.clear(self.dead); table.clear(self.impacts)
 	self.smokeCount=0
 	self.conquestMoment=nil

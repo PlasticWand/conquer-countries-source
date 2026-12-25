@@ -1,5 +1,5 @@
 --!strict
--- Plays Bruno's sound picks (SoundPicks, 2026-10-30) for the cue keys
+-- Plays the game's sounds (SoundPicks) for the cue keys
 -- AudioCues and the HUD name: effects (each at most once in a short gap,
 -- cut where the sound board cut it), the menu theme and the shuffled match
 -- playlist under the Music setting, and one ambience loop at a time. The
@@ -20,7 +20,7 @@ Audio.__index = Audio
 -- Levels by sound board group (0..1 of a Sound's volume); music and
 -- ambience are scaled again by the setting and the zoom.
 local GROUP_VOLUME: { [string]: number } = {
-	HUD = 0.45,
+	HUD = 0.3,
 	Actions = 0.55,
 	Builds = 0.55,
 	Naval = 0.6,
@@ -32,10 +32,36 @@ local GROUP_VOLUME: { [string]: number } = {
 	Ambience = 0.5,
 	Music = 0.4,
 }
--- A cue's own level where its group's is wrong for it (Bruno, 2026-11-11: the
--- victory sting was too loud).
+-- A cue's own level where its group's is wrong for it. The comic effects are
+-- all made equally loud (art/sound/master.py), so this says what matters: what
+-- you hear all the time is gentle, the big hits are big (levels set against
+-- the old sounds' measured loudness, 2026-12-24).
 local KEY_VOLUME: { [string]: number } = {
-	["end.victory"] = 0.45,
+	-- Heard over and over.
+	["ui.slider"] = 0.22,
+	["ui.toast"] = 0.25,
+	["ui.confirm"] = 0.4,
+	["ui.error"] = 0.42,
+	["act.send"] = 0.45,
+	["act.tap"] = 0.25,
+	["act.gold"] = 0.3,
+	["naval.select"] = 0.35,
+	["naval.move"] = 0.35,
+	["dip.emoji"] = 0.35,
+	-- The hits.
+	["act.impact"] = 0.75,
+	["wpn.atomHit"] = 1.1,
+	["wpn.hydrogenHit"] = 1.5,
+	["wpn.mirvHit"] = 0.9,
+	["wpn.strikeHit"] = 0.8,
+	["alert.losing"] = 0.8,
+	-- Bruno, 2026-11-11: the old victory sting was too loud.
+	["end.victory"] = 0.55,
+	["menu.stars"] = 0.35,
+	-- The crate waits with it: under the hits.
+	["menu.crateRattle"] = 0.35,
+	["menu.crateBoom"] = 0.75,
+	["menu.gotLegendary"] = 0.7,
 }
 -- The same effect at most this often (seconds of real time); the HUD's
 -- chattier cues wait longer.
@@ -56,7 +82,8 @@ local POP_RISE = 0.2
 local AMBIENCE_FADE = 0.8
 
 type Cue = { id: number, cut: number?, start: number?, volume: number, group: string, kind: string }
--- "Expansion sound" (Settings): which of the Troops sent picks plays.
+-- "Land pops" (Settings): which of the Troops sent picks plays. "suction" is the
+-- saved name of the second choice, now the soft wooden tap (shown as TAP).
 local EXPAND_CHOICE: { [string]: number } = { pop = 1, suction = 2 }
 
 export type Audio = typeof(setmetatable(
@@ -444,7 +471,7 @@ end
 -- The Settings screen: Sound effects on/off, Music on/off and its volume.
 function Audio.setSettings(self: Audio, settings: { [string]: any })
 	self.sfxOn = settings.sounds ~= false
-	-- Expansion sound: Pop, Suction (the first or second pick) or Off.
+	-- Land pops: the first or second pick, or off.
 	local choice = self.expandChoices[EXPAND_CHOICE[settings.expandSound] or 0]
 	self.expandOff = choice == nil
 	local cue, template = self.cues["act.send"], self.templates["act.send"]

@@ -17,13 +17,13 @@ local WaitingRoomModel = require(Shared.WaitingRoom)
 
 local CrateOpening = require(script.Parent.Crate.CrateOpening)
 local Dossier = require(script.Parent.Dossier)
+local Comic = require(script.Parent.Comic)
 local Kit = require(script.Parent.Kit)
 local LivePrices = require(script.Parent.LivePrices)
 local Theme = require(script.Parent.Theme)
 local Credits = require(script.Parent.Screens.Credits)
 local HowToPlay = require(script.Parent.Screens.HowToPlay)
 local MainMenu = require(script.Parent.Screens.MainMenu)
-local MapPicker = require(script.Parent.Screens.MapPicker)
 local Party = require(script.Parent.Screens.Party)
 local Settings = require(script.Parent.Screens.Settings)
 local Shops = require(script.Parent.Screens.Shops)
@@ -111,23 +111,6 @@ function MenuController.new(root: any, remotes: Instance, hooks: Hooks)
 		end,
 		watchQueue = function(id: string)
 			Start:FireServer({ mode = "watch", id = id })
-		end,
-		pickMap = function(current: string, done: (string) -> ())
-			openModal(function()
-				return MapPicker.open(root.modal, current, function(folder: string)
-					if self.sound then
-						self.sound("menu.mapPick")
-					end
-					done(folder)
-				end, function()
-					-- How to Play over the picker; closing it returns there.
-					local help = HowToPlay.open(root.modal, self.hooks.config())
-					help.root.ZIndex = 60
-				end)
-			end)
-		end,
-		openHowToPlay = function()
-			self:openHowToPlay()
 		end,
 		openCredits = function()
 			self.openModal(function()
@@ -368,6 +351,7 @@ function MenuController.new(root: any, remotes: Instance, hooks: Hooks)
 			end)
 		end
 	end))
+	CrateOpening.preload()
 	return self
 end
 
@@ -677,12 +661,8 @@ function MenuController._shop(self: any, which: string)
 				end)
 			end
 			modal = CampaignPass.open(root.modal, passCtx)
-		elseif which == "arsenal" then
-			modal = Shops.arsenal(root.modal, ctx)
-		elseif which == "locker" then
-			modal = Shops.locker(root.modal, ctx)
 		else
-			modal = Shops.flagShop(root.modal, ctx)
+			modal = Shops.locker(root.modal, ctx)
 		end
 		modal.root.Destroying:Connect(function()
 			if self.modal == modal then
@@ -698,6 +678,7 @@ end
 -- its own layer, its last frame the "You got" moment. Without the crate
 -- models (still loading, or failed) it is the plain card, one per item.
 function MenuController._openCrate(self: any, items: { string })
+	local back = self.shop
 	local item = Catalog.get(items[1])
 	if item then
 		self.shopTab = item.kind
@@ -710,8 +691,22 @@ function MenuController._openCrate(self: any, items: { string })
 	local opening = CrateOpening.play({
 		items = items,
 		sound = self.sound,
+		wear = function(id: string)
+			local worn = Catalog.get(id)
+			if worn then
+				task.spawn(function()
+					pcall(function()
+						self.shopRemote:InvokeServer({ op = "equip", kind = worn.kind, id = worn.id })
+					end)
+				end)
+			end
+		end,
 		onDone = function()
 			self.crate = nil
+			-- (back to the page it was opened from)
+			if back and self.modal == nil and self.visible then
+				self:_shop(back)
+			end
 		end,
 	})
 	if opening == nil then
@@ -731,7 +726,13 @@ function MenuController._reveal(self: any, itemId: string)
 	end
 	self.shop = nil
 	self.openModal(function()
-		return Shops.reveal(self.root.modal, itemId)
+		return Shops.reveal(self.root.modal, itemId, if item then function()
+			task.spawn(function()
+				pcall(function()
+					self.shopRemote:InvokeServer({ op = "equip", kind = item.kind, id = item.id })
+				end)
+			end)
+		end else nil)
 	end)
 end
 
@@ -746,11 +747,9 @@ function MenuController.notice(self: any, text: string, sound: string?)
 	if self.sound then
 		self.sound(sound or "ui.error")
 	end
-	local card = Dossier.surface("ImageLabel", "tex_paper", C.sheet, { Name = "MenuNotice", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 20), Size = UDim2.fromOffset(600, 70), Rotation = 0.5, ZIndex = 60, Parent = self.root.modal })
-	Kit.stroke(C.sheetLine, 1.5, 0).Parent = card
-	Dossier.art("pin", { AnchorPoint = Vector2.new(0.5, 0.75), Position = UDim2.new(0.5, 0, 0, 4), Size = UDim2.fromOffset(22, 30), ZIndex = 62, Parent = card })
-	Kit.glyph("info", { ImageColor3 = C.stamp, Size = UDim2.fromOffset(30, 30), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 18, 0.5, 0), ZIndex = 61, Parent = card })
-	Dossier.typed({ Text = text, TextColor3 = C.inkBlack, TextSize = 19, TextWrapped = true, AutomaticSize = Enum.AutomaticSize.None, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 60, 0.5, 0), Size = UDim2.new(1, -76, 1, -12), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 61, Parent = card })
+	local card = Comic.card("Frame", "paper", { Name = "MenuNotice", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, Comic.px(14)), Size = Comic.at(480, 58), Rotation = -1, ZIndex = 60, Parent = self.root.modal }, 5)
+	Comic.pic("general", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, Comic.px(8), 0.5, 0), Size = Comic.at(48, 48), ZIndex = 4, Parent = card })
+	Comic.small({ Text = text, TextWrapped = true, AutomaticSize = Enum.AutomaticSize.None, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, Comic.px(64), 0.5, 0), Size = UDim2.new(1, -Comic.px(76), 1, -Comic.px(8)), ZIndex = 4, Parent = card }, 15)
 	self.noticeCard = card
 	task.delay(6, function()
 		if card.Parent then

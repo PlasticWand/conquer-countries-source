@@ -6,14 +6,14 @@ local Visual = {}
 
 -- Field Works uses the structure presentation pass only; it is not a sim structure.
 local structures = {City = 0, Port = 1, Factory = 2, ["Defense Post"] = 3, ["SAM Launcher"] = 4, ["Missile Silo"] = 5, Artillery = 7, Airfield = 6, Railgun = 8, ['Coastal Battery'] = 9, ['Field Works'] = 10}
-local mobiles = {Transport = 0, ["Trade Ship"] = 1, Warship = 2, ["Atom Bomb"] = 3, ["Mega Nuke"] = 3, Scattershot = 3,
+local mobiles = {Transport = 0, ["Trade Ship"] = 1, Warship = 2, ["Atom Bomb"] = 3, ["Mega Nuke"] = 14, Scattershot = 3,
 	["Hydrogen Bomb"] = 4, MIRV = 5, SAMMissile = 6, Shell = 7,
 	["MIRV Warhead"] = 8, Train = 9, ["Artillery Shell"] = 7, ["Air Strike"] = 12, ["Railgun Shot"] = 7, Paratroopers = 13}
 local missiles = {["Atom Bomb"] = true, ["Mega Nuke"] = true, ["Hydrogen Bomb"] = true, MIRV = true, SAMMissile = true,
 	Shell = true, ["MIRV Warhead"] = true, ["Artillery Shell"] = true, Scattershot = true}
 local smooth = {["Atom Bomb"] = true, ["Mega Nuke"] = true, ["Hydrogen Bomb"] = true, MIRV = true, ["MIRV Warhead"] = true, ["Artillery Shell"] = true, Scattershot = true}
 local nukes = {["Atom Bomb"]=true,["Mega Nuke"]=true,["Hydrogen Bomb"]=true,MIRV=true,["MIRV Warhead"]=true,Scattershot=true}
-local innerOuter = {["Atom Bomb"] = {12, 30}, ["Mega Nuke"] = {24, 60}, ["Hydrogen Bomb"] = {80, 100}, ["MIRV Warhead"] = {12, 18}, Scattershot = {12,30}}
+local innerOuter = {["Atom Bomb"] = {12, 30}, ["Mega Nuke"] = {100, 130}, ["Hydrogen Bomb"] = {80, 100}, ["MIRV Warhead"] = {12, 18}, Scattershot = {12,30}}
 local durations = {City = 20, Factory = 20, Port = 50, ["Missile Silo"] = 100,
 	["Defense Post"] = 50, ["SAM Launcher"] = 300, Artillery = 80, Airfield = 100, Railgun = 150, ['Coastal Battery'] = 80}
 
@@ -52,8 +52,9 @@ function Visual.unit(unit: {[string]: any}, width: number, zoom: number, tickFra
 		local a = math.clamp(tickFraction, 0, 1)
 		x, y = oldX + (x - oldX) * a, oldY + (y - oldY) * a
 	end
-	local size = if structure then (if presentation then Structure.presentationSize(unit.type,zoom) else Structure.size(unit.type, zoom).screenSize) else 13 * zoom
 	local kind = unit.type
+	local size = if structure then (if presentation then Structure.presentationSize(kind,zoom) else Structure.size(kind, zoom).screenSize)
+		else (if kind == "Mega Nuke" then 17 else Defaults.unit.unitSize) * zoom
 	return {x = x, y = y, size = size, column = col, structure = structure,
 		missile = missiles[kind] == true, underConstruction = unit.underConstruction == true,
 		markedForDeletion = unit.markedForDeletion ~= nil and unit.markedForDeletion ~= false,

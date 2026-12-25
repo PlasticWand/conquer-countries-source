@@ -47,7 +47,10 @@ return function(t)
 			local newGlyph=x>=480 and y>=80 and y<112
 			local newShape=x>=448 and y>=120 and y<184
 			local strikeCells=(x>=192 and x<512 and y<32) or (x>=156 and x<169 and y<13)
-			if not newGlyph and not newShape then hash=(hash*33+(if strikeCells then 0 else buffer.readu32(pixels,(y*512+x)*4)))%4294967296 end
+			-- The Mega Nuke's own bands (column 14; Atlas.unitRect).
+			local mega=x>=174 and x<187 and y<52
+			if mega then hash=hash*33%4294967296
+			elseif not newGlyph and not newShape then hash=(hash*33+(if strikeCells then 0 else buffer.readu32(pixels,(y*512+x)*4)))%4294967296 end
 		end end
 		t.eq(hash,fixture().legacyAtlasHash)
 		local col,structure=Visual.sprite({type='Artillery'});t.eq(col,7);t.eq(structure,true)

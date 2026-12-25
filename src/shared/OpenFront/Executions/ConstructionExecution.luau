@@ -79,6 +79,10 @@ function ConstructionExecution.tick(self: ConstructionExecution, _ticks: number)
 		end
 		self.structure = self.player:buildUnit(self.constructionType, spawnTile, {})
 		local duration = info.constructionDuration or 0
+		local mods = (self.player :: any).mods -- a doctrine card's
+		if mods and mods.build then
+			duration = math.ceil(duration * mods.build)
+		end
 		if duration > 0 then
 			self.structure:setUnderConstruction(true)
 			self.ticksUntilComplete = duration

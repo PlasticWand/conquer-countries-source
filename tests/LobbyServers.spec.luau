@@ -109,19 +109,22 @@ return function(t)
 		t.eq(w.sent[1].code, l.code)
 	end)
 
-	t.test("a free-for-all join takes World's lobby when it starts sooner", function()
+	t.test("a free-for-all join takes its own lobby, even when World's starts sooner", function()
 		local w = world()
 		local a = hub(w, "A")
 		a:refresh()
 		local ok, _, l = a:joinPublic(players("1"), "ffa")
 		t.ok(ok)
-		local soonest = math.huge
-		for _, x in a:lobbies() do
-			if x.kind == "ffa" or x.kind == "world" then
-				soonest = math.min(soonest, x.starts)
+		t.eq(l and l.kind, "ffa")
+		-- With no free-for-all open, World's lobby is better than none.
+		for i = #a._lobbies, 1, -1 do
+			if a._lobbies[i].kind == "ffa" then
+				table.remove(a._lobbies, i)
 			end
 		end
-		t.eq(l and l.starts, soonest)
+		local again, _, other = a:joinPublic(players("2"), "ffa")
+		t.ok(again)
+		t.eq(other and other.kind, "world")
 	end)
 
 	t.test("full lobbies: NO_ROOM, the line waits, then seats in the next lobby", function()

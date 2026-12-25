@@ -38,6 +38,8 @@ return function(t)
 		local stateModule,loaderModule,rendererModule,previewModule,hudModule,actionsModule={},{},{},{},{},{}
 		-- 2026-10-24 screens (Claude): the root, menu, loading cover and map catalog.
 		local rootModule,menuModule,loadingModule,catalogModule={},{},{},{}
+		local doctrineModule={}
+		local extrasModule={} -- (Claude, 2026-12-24: Ui/OpenFront/ExtrasOverlay)
 		local tutorialModule={} -- (Claude, 2026-11-10: Ui/OpenFront/TutorialController)
 		local audioModule,audioCuesModule,dossierModule,feelModule={},{},{},{}
 		local of={ClientState=stateModule,MapLoader=loaderModule,AudioCues=audioCuesModule,FeelCues=feelModule}
@@ -48,7 +50,7 @@ return function(t)
 			if name=='Shared' then return shared elseif name=='OpenFrontRemotes' then return remotes else return mapFolder end
 		end}
 		local scriptTree={Parent={Map={OpenFront={EditableRenderer=rendererModule,BuildPreviewController=previewModule}},
-			Ui={OpenFront={OfHud=hudModule,OfActions=actionsModule,Audio=audioModule,TutorialController=tutorialModule},Root=rootModule,Dossier=dossierModule,MenuController=menuModule,
+			Ui={OpenFront={OfHud=hudModule,OfActions=actionsModule,Audio=audioModule,TutorialController=tutorialModule,ExtrasOverlay=extrasModule,DoctrineCards=doctrineModule},Root=rootModule,Dossier=dossierModule,MenuController=menuModule,
 				Screens={Loading=loadingModule}}}}
 		local player={PlayerGui=e.playerGui,WaitForChild=function() return e.playerGui end}
 		local renderer,preview,hudCallbacks,ui,hud,root
@@ -60,6 +62,8 @@ return function(t)
 				return {orderShare=function() return 1 end,floorHeld=noop,noteOrder=noop,noteBoat=noop,redirectTap=function(_,tile) return tile end,destroy=noop}
 			end},
 			[feelModule]=feelCues,
+			[doctrineModule]={new=function() return {destroy=function() end} end},
+			[extrasModule]={new=function() return {destroy=function() end} end},
 			[audioModule]={new=function()
 				local noop=function() end
 				return {play=noop,playAll=noop,playFor=noop,setLoop=noop,setPopRise=noop,preview=noop,setMusic=noop,setSettings=noop,setAmbience=noop,destroy=noop}
@@ -94,7 +98,7 @@ return function(t)
 				return root
 			end},
 			[menuModule]={new=function()
-				return {setVisible=function() end,openHowToPlay=function() end,openSettings=function() end,settings={},
+				return {_funnel=function() end,setVisible=function() end,openHowToPlay=function() end,openSettings=function() end,settings={},
 					_applySettings=function() end,_shop=function() end}
 			end},
 			[loadingModule]={new=function()
@@ -121,7 +125,7 @@ return function(t)
 					elseif name=='StarterGui' then return {SetCoreGuiEnabled=function() end}
 					elseif name=='RunService' then return {IsStudio=function() return false end,Heartbeat=signal()}
 					elseif name=='UserInputService' then return e.uis
-					elseif name=='GuiService' then return {GetGuiInset=function() return roblox.Vector2.new(0,0) end}
+					elseif name=='GuiService' then return {GetGuiInset=function() return roblox.Vector2.new(0,0) end,IsTenFootInterface=function() return false end}
 					else return {IsStudio=function() return false end} end
 				end}}})()
 		-- The renderer paints the whole map before it takes input (firstPaint = "full").

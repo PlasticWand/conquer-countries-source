@@ -19,6 +19,12 @@ return function(t: any)
 		return percent, names
 	end
 
+	t.test("the blank flag is never a crate's item", function()
+		local Cat = t.require("Store.Catalog")
+		t.ok(Cat.get("f_xx") ~= nil, "OpenFront's None flag is still in the list")
+		t.eq(Cat.crateable(Cat.get("f_xx")), false)
+	end)
+
 	t.test("a new player's odds list every crate item and sum to 100", function()
 		local odds = Profile.crateOdds({})
 		local percent, names = sum(odds)

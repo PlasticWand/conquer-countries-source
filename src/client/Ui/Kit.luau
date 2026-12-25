@@ -967,6 +967,12 @@ function Kit.tip(target: GuiObject, fill: (card: Frame) -> (), options: TipOptio
 		local y = ((over or target).AbsolutePosition.Y - origin.Y) / s - 10
 		local maxX = layer.AbsoluteSize.X / s
 		local half = 160
+		-- Under a target at the top of the screen, where there is no room above.
+		local below = y < 130
+		card.AnchorPoint = Vector2.new(0.5, if below then 0 else 1)
+		if below then
+			y = (target.AbsolutePosition.Y - origin.Y + target.AbsoluteSize.Y) / s + 10
+		end
 		card.Position = UDim2.fromOffset(math.clamp(x, half + 8, maxX - half - 8), y)
 		card.Visible = true
 	end)

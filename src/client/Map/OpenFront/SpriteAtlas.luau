@@ -4,6 +4,12 @@
 local Encoded = require(script.Parent.SpriteAtlasData)
 local Atlas = {}
 Atlas.width, Atlas.height = 512, 192
+-- Column 14 would overlap the Airfield plate at x=192. Pack its four
+-- bands in the free strip between the bomber (ends at 168) and that plate.
+function Atlas.unitRect(column: number, band: number): (number, number, number, number)
+	return if column == 14 then 174 else column * 13, band * 13, 13, 13
+end
+
 -- Original Arsenal plate geometry. Small new masks occupy unused 32px
 -- cells beside the unit bands; the atlas keeps its existing dimensions.
 function Atlas.arsenalDistance(column:number,x:number,y:number):number
@@ -140,6 +146,31 @@ function Atlas.rgba(): buffer
 			or (y>=9 and y<=10 and dx<=3)
 		if hit then buffer.writeu32(pixels,(y*Atlas.width+156+x)*4,4294967295) end
 	end end
+	-- Mega Nuke: a heavy round casing, diamond core and flared tail fins.
+	-- A and B use the same alternating hot bands as the other bombs.
+	local mega = {
+		"....BBBBB....",
+		"..BBBBBBBBB..",
+		".BBBAAAAABBB.",
+		".BBAAABAAABB.",
+		"BBAAABBBAAABB",
+		"BBAABBBBBAABB",
+		"BBAAABBBAAABB",
+		".BBAAABAAABB.",
+		".BBBAAAAABBB.",
+		"..BBBBBBBBB..",
+		"...BBAAABB...",
+		"..BBBABABBB..",
+		".BBBB...BBBB.",
+	}
+	for y,row in mega do
+		for x=1,#row do
+			local ink=string.sub(row,x,x)
+			if ink=="." then continue end
+			local sx,sy=Atlas.unitRect(14,if ink=="A" then 0 else 1)
+			buffer.writeu32(pixels,((sy+y-1)*Atlas.width+sx+x-1)*4,0xffffffff)
+		end
+	end
 	-- Original smooth transport and canopy masks in spare cells. Four samples
 	-- per pixel soften the outline without another image or a live art upload.
 	for shape=0,1 do for y=0,31 do for x=0,31 do
@@ -193,9 +224,6 @@ function Atlas.rgba(): buffer
 end
 
 -- Original: atlas column order in UnitPass/StructurePass.
-function Atlas.unitRect(column: number, band: number): (number, number, number, number)
-	return column * 13, band * 13, 13, 13
-end
 function Atlas.iconRect(column: number): (number, number, number, number)
 	if column==10 then return 480,0,32,32 end
 	if column==9 then return 416,0,32,32 end

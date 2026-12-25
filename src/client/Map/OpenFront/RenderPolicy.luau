@@ -3,6 +3,11 @@
 -- remain in RenderDefaults/StructureMath; these never change gameplay ranges.
 return {
 	-- A/B switches: restart the match after changing these.
+	comicFx = true,
+	comicTouchClouds = 20,
+	comicDesktopClouds = 40,
+	comicTouchPuffs = 12,
+	comicDesktopPuffs = 24,
 	splitMapGuis = false, -- native overlap/appearance review pending; ordered passes preserve existing interleaving
 	deferredOwnership = false, -- lower callback bursts trade against sparse total CPU and drain latency; phone A/B pending
 	deferredTilesPerFrame = 2048,

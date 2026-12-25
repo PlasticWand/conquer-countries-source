@@ -283,6 +283,9 @@ function AttackExecution.tick(self: AttackExecution, _ticks: number)
 	local config = mg:config()
 	local nbuf = self.nbuf
 
+	-- Doctrine cards (Doctrines.luau): the attacker's and the defender's.
+	local mods = (self._owner :: any).mods
+	local theirs = if targetPlayer then (targetPlayer :: any).mods else nil
 	while tickBudget > 0 do
 		if troopCount < 1 then
 			attack:delete()
@@ -311,8 +314,16 @@ function AttackExecution.tick(self: AttackExecution, _ticks: number)
 			if map:isLand(tileToConquer) and not map:isImpassable(tileToConquer) then
 				self:_addNeighbors(tileToConquer)
 				local result = config:attackLogic(self:_attackLogicInput(troopCount, tileToConquer, borderSize))
-				tickBudget -= result.tickFraction
-				troopCount -= result.attackerTroopLoss
+				if mods then
+					tickBudget -= result.tickFraction / (mods.speed or 1)
+					troopCount -= result.attackerTroopLoss * (mods.attackLoss or 1) * (theirs and theirs.defence or 1)
+				elseif theirs then
+					tickBudget -= result.tickFraction
+					troopCount -= result.attackerTroopLoss * (theirs.defence or 1)
+				else
+					tickBudget -= result.tickFraction
+					troopCount -= result.attackerTroopLoss
+				end
 				attack:setTroops(troopCount)
 				if targetPlayer then
 					targetPlayer:removeTroops(result.defenderTroopLoss)

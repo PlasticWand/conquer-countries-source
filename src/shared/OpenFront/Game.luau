@@ -606,6 +606,10 @@ function Game.conquerPlayer(self: Game, conqueror: Player.Player, conquered: Pla
 	local skipGoldTransfer = self._stats:attacksSentBy(conquered) == 0 and conquered:type() == PlayerType.Human
 	local gold = if skipGoldTransfer then 0 else conquered:gold()
 	local goldCaptured = if skipGoldTransfer then 0 else self._config:conquerGoldAmount(conquered)
+	local mods = (conqueror :: any).mods -- a doctrine card's
+	if mods and mods.loot then
+		goldCaptured = math.floor(goldCaptured * mods.loot)
+	end
 	if skipGoldTransfer then
 		self:displayMessage("events_display.conquered_no_gold", "CONQUERED_PLAYER", conqueror:id(), nil, {
 			name = conquered:displayName(),

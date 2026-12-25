@@ -15,7 +15,7 @@
 -- every 1000 ticks for both runs, then the Reinforce uses and their gold.
 --
 -- strike: one match is played to atTick four times. Each time the largest
--- nation (given 10M gold and, if it has none, a Missile Silo) fires at the
+-- nation (given 20M gold and, if it has none, a Missile Silo) fires at the
 -- second largest nation's first City: nothing, an Atom Bomb, a Mega Nuke or a
 -- Hydrogen Bomb. Prints, 30 s after launch, what the target lost against the
 -- run with no bomb, and the land the bomb left unowned. SAMs shoot bombs down
@@ -163,7 +163,7 @@ local function strikeOnce(atTick: number, bomb: string?, noSams: boolean): Strik
 	local launcher, target = nations[1], nations[2]
 	local cities = target:units("City")
 	local aim = if #cities > 0 then cities[1]:tile() else target:tiles():values()[1]
-	launcher:addGold(10_000_000)
+	launcher:addGold(20_000_000)
 	launcher.playerInfo.weapons = { megaNuke = true }
 	if #launcher:units("Missile Silo") == 0 then
 		local own = launcher:units("City")

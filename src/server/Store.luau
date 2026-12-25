@@ -206,6 +206,12 @@ local function onShop(player: Player, request: any): any
 	elseif request.op == "shopShelf" and type(request.shelf) == "string" then
 		Analytics.shopShelf(player, request.shelf)
 		return { ok = true }
+	elseif request.op == "loaded" and type(request.seconds) == "number" and type(request.device) == "string" then
+		Analytics.loaded(player, request.seconds, request.device)
+		return { ok = true }
+	elseif request.op == "adOffer" then
+		Analytics.adOffer(player, request.tapped == true)
+		return { ok = true }
 	elseif request.op == "shopPrompted" and type(request.product) == "string" then
 		if request.product == "general" or Catalog.product(request.product) ~= nil then
 			Analytics.shopPrompted(player, request.product)

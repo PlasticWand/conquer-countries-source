@@ -27,6 +27,7 @@ local Tutorial = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("
 local Dossier = require(script.Parent.Parent.Dossier)
 local Kit = require(script.Parent.Parent.Kit)
 local Theme = require(script.Parent.Parent.Theme)
+local UiAssets = require(script.Parent.Parent.UiAssets)
 
 local C = Theme.color
 local stencil = Dossier.stencil
@@ -99,10 +100,38 @@ local TIPS: { [string]: { icon: string, touch: string, desktop: string, again: b
 		touch = "You reached the sea. Tap a distant coast to send a boat invasion.",
 		desktop = "You reached the sea. Click a distant coast to send a boat invasion.",
 	},
+	-- The nights, the wonders and the cards, each the first time it matters
+	-- (Bruno, 2026-12-25).
+	zombies = {
+		icon = "shield",
+		touch = "Night is coming, and so are ZOMBIES! Defense Posts keep them out. At sunrise their land is free: grab it!",
+		desktop = "Night is coming, and so are ZOMBIES! Defense Posts (4) keep them out. At sunrise their land is free: grab it!",
+	},
+	meteors = {
+		icon = "star",
+		touch = "Tonight METEORS fall! Take the land where one lands: it is full of gold.",
+		desktop = "Tonight METEORS fall! Take the land where one lands: it is full of gold.",
+	},
+	kraken = {
+		icon = "boat",
+		touch = "Tonight KRAKENS hunt! They eat ships, so wait for sunrise to sail.",
+		desktop = "Tonight KRAKENS hunt! They eat ships, so wait for sunrise to sail.",
+	},
+	wonders = {
+		icon = "target",
+		touch = "Wonders like the EIFFEL TOWER are on the map. Take the land under one to bring it home. Hold %s and you win!",
+		desktop = "Wonders like the EIFFEL TOWER are on the map. Take the land under one to bring it home. Hold %s and you win!",
+	},
+	cards = {
+		icon = "star",
+		touch = "Your card works for the whole match. More cards come later!",
+		desktop = "Your card works for the whole match. More cards come later!",
+	},
 }
 -- How near the attack step's mark a tap counts as on it (screen px).
 local ATTACK_REACH = 70
-local PRIORITY = { "attacked", "floor", "select", "expand", "contact", "ratio", "city", "boat" }
+local PRIORITY = { "zombies", "meteors", "kraken", "attacked", "floor", "cards", "select", "expand", "contact", "wonders", "ratio", "city", "boat" }
+local NIGHT_WARN = 130 -- ticks before a night, its tip
 local TIP_LIFETIME = 16
 -- What the tutorial's steps taught is not said again as a tip.
 local TAUGHT = { "expand", "ratio", "city", "contact", "select" }
@@ -270,13 +299,26 @@ function TutorialController._build(self: any)
 	Kit.new("UIPadding", { PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10), PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 10), Parent = card })
 	Kit.list(Enum.FillDirection.Horizontal, 14, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center).Parent = card
 	self.cardScale = Kit.new("UIScale", { Parent = card })
+	-- The little country says it (the game's face; Bruno, 2026-12-25).
+	self.mate = Kit.new("ImageLabel", { Name = "Mate", BackgroundTransparency = 1, Image = UiAssets.comic.mate_wave, ScaleType = Enum.ScaleType.Fit, Size = UDim2.fromOffset(72, 72), LayoutOrder = 0, Parent = card })
+	-- His poses, fetched ahead: "Nice!" is over before one could load.
+	task.spawn(function()
+		pcall(function()
+			local poses = {}
+			for _, pose in { "wave", "point", "cheer", "win", "think" } do
+				table.insert(poses, Kit.new("ImageLabel", { Image = UiAssets.comic["mate_" .. pose] }))
+			end
+			self.poses = poses -- (kept, so they stay loaded)
+			game:GetService("ContentProvider"):PreloadAsync(poses)
+		end)
+	end)
 	self.count = stencil({ Text = "1 / 6", TextSize = 24, TextColor3 = AMBER, LayoutOrder = 1, Parent = card })
 	self.icon = Kit.glyph("info", { ImageColor3 = AMBER, Size = UDim2.fromOffset(26, 26), LayoutOrder = 1, Visible = false, Parent = card })
 	local middle = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(340, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2, Parent = card })
 	Kit.list(Enum.FillDirection.Vertical, 6, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center).Parent = middle
 	self.middle = middle
 	self.text = typed({ Text = "", TextSize = 20, TextColor3 = C.inkBlack, TextWrapped = true, AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.new(1, 0, 0, 0), LayoutOrder = 1, Parent = middle })
-	local bar = Kit.new("Frame", { Name = "Bar", BackgroundColor3 = Color3.fromHex("#2E2F24"), BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 8), LayoutOrder = 2, Visible = false, Parent = middle })
+	local bar = Kit.new("Frame", { Name = "Bar", BackgroundColor3 = Color3.fromHex("#E4DFCB"), BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 8), LayoutOrder = 2, Visible = false, Parent = middle })
 	Kit.corner(4).Parent = bar
 	self.bar = bar
 	self.fill = Kit.new("Frame", { BackgroundColor3 = AMBER, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = bar })
@@ -385,13 +427,27 @@ function TutorialController._drawMark(self: any, p: Vector2?, radius: number?, w
 	-- there's no room above), or `away` from it pointing back
 	local bob = math.abs(math.sin(self.t * math.pi / 0.6)) * ARROW_BOB
 	local reach = outer + 6 + ARROW_H / 2
-	local above = local_.Y - reach - ARROW_H / 2 - ARROW_BOB > 0
-	local dir = if above then Vector2.new(0, -1) else Vector2.new(0, 1)
+	-- The first side with room for the arrow and its word, clear of every
+	-- panel: beyond the spot, over it, under it, then beside it.
+	local origin = parent.AbsolutePosition
+	local function room(d: Vector2): boolean
+		for _, far in { reach, reach + ARROW_H / 2 + ARROW_BOB + 14 } do
+			local at = local_ + d * far
+			if at.X < 40 or at.X > size.X - 40 or at.Y < 20 or at.Y > size.Y - 20 or not self:_clear(at * s + origin) then
+				return false
+			end
+		end
+		return true
+	end
+	local sides = { Vector2.new(0, -1), Vector2.new(0, 1), Vector2.new(1, 0), Vector2.new(-1, 0) }
 	if away then
-		-- (only clear of the HUD's top and bottom bars)
-		local at = local_ + away * (reach + ARROW_BOB + ARROW_H / 2)
-		if at.X > 60 and at.X < size.X - 60 and at.Y > size.Y * 0.16 and at.Y < size.Y * 0.8 then
-			dir = away
+		table.insert(sides, 1, away)
+	end
+	local dir = if local_.Y - reach - ARROW_H / 2 - ARROW_BOB > 0 then sides[if away then 2 else 1] else Vector2.new(0, 1)
+	for _, d in sides do
+		if room(d) then
+			dir = d
+			break
 		end
 	end
 	self.arrow.Rotation = math.deg(math.atan2(dir.X, -dir.Y))
@@ -441,6 +497,16 @@ function TutorialController._showCard(self: any, count: string?, icon: string?, 
 	end
 	self.text.Text = text
 	self.cardStroke.Color = color
+	-- Hello on the first step, a crown at the end, a jump for a step done, a
+	-- thought for a coach's tip, and pointing the rest of the time.
+	local pose = if count == "★" then "mate_win"
+		elseif tint == "green" and bar == nil then "mate_cheer"
+		elseif count == nil then "mate_think"
+		elseif string.sub(count, 1, 2) == "1 " then "mate_wave"
+		else "mate_point"
+	if self.mate.Image ~= UiAssets.comic[pose] then
+		self.mate.Image = UiAssets.comic[pose]
+	end
 	self.bar.Visible = bar ~= nil
 	if bar then
 		self.fill.Size = UDim2.fromScale(math.clamp(bar, 0, 1), 1)
@@ -654,7 +720,40 @@ function TutorialController._tilePixels(self: any, tile: number?): number?
 	return if d > 0 then d else nil
 end
 
--- Whether a tile is on screen, clear of the HUD's top and bottom bars.
+-- The panels over the map now (screen space, a finger's width added): the
+-- card, the HUD's bars, the share buttons and the icons. A mark under one
+-- can't be tapped (2026-12-24: on phones it hid under the card, the race bar
+-- and the share buttons).
+local PANEL_MARGIN = 14
+function TutorialController._panels(self: any): { { Vector2 } }
+	local hud = self.deps.hud()
+	local out = {}
+	local function add(gui: any)
+		if typeof(gui) == "Instance" and gui:IsA("GuiObject") and gui.Visible and gui.AbsoluteSize.X > 0 then
+			local m = Vector2.new(PANEL_MARGIN, PANEL_MARGIN)
+			table.insert(out, { gui.AbsolutePosition - m, gui.AbsolutePosition + gui.AbsoluteSize + m })
+		end
+	end
+	add(self.card)
+	if hud then
+		for _, name in { "top", "bar", "icons", "pill", "board", "attacks", "drawer", "expandNote" } do
+			add(hud[name])
+		end
+	end
+	return out
+end
+
+-- Whether a screen point is clear of them.
+function TutorialController._clear(self: any, p: Vector2): boolean
+	for _, r in self.panels or {} do
+		if p.X > r[1].X and p.X < r[2].X and p.Y > r[1].Y and p.Y < r[2].Y then
+			return false
+		end
+	end
+	return true
+end
+
+-- Whether a tile is on screen and clear of the panels.
 function TutorialController._onScreen(self: any, tile: number): boolean
 	local p = self.deps.tileToScreen(tile)
 	local camera = workspace.CurrentCamera
@@ -662,7 +761,7 @@ function TutorialController._onScreen(self: any, tile: number): boolean
 		return false
 	end
 	local size = camera.ViewportSize
-	return p.X > size.X * 0.06 and p.X < size.X * 0.94 and p.Y > size.Y * 0.2 and p.Y < size.Y * 0.72
+	return p.X > size.X * 0.06 and p.X < size.X * 0.94 and p.Y > size.Y * 0.12 and p.Y < size.Y * 0.82 and self:_clear(p)
 end
 
 -- A tile at a player's name (their centre), for the mark.
@@ -919,6 +1018,7 @@ function TutorialController._frameTutorial(self: any, dt: number)
 			self.deps.focusTile(self.spot, SPAWN_ZOOM)
 		end
 	end
+	self.panels = self:_panels()
 	local f = run.update(self:_observe(), dt)
 	self.runFloor = f.troopFloor
 	local hud = self.deps.hud()
@@ -1113,6 +1213,25 @@ function TutorialController._frameCoach(self: any, dt: number)
 			end)
 			break
 		end
+	end
+	-- What tonight brings, just before it; the wonders once a first night is
+	-- over; the cards after the first pick.
+	local extras = state.extras
+	local night = extras and extras.night
+	if night and night.phase == "day" then
+		if night.endsAt - state.tick <= NIGHT_WARN and night.endsAt > state.tick then
+			-- (the warning can't wait for another tip: it came after the zombies)
+			if self.tip and self.tip ~= night.kind and self.seen and not self.seen[night.kind] then
+				self:_dismissTip()
+			end
+			self:_offer(night.kind)
+		elseif #extras.wonders > 0 and self.seen.zombies and night.kind ~= "zombies" then
+			self:_offer("wonders", tostring(extras.need))
+		end
+	end
+	local cards = state.doctrine
+	if cards and cards.picks and #cards.picks > 0 and not cards.offer then
+		self:_offer("cards")
 	end
 	if chosenCity(actionsUi) then
 		self:_completeTip("city")

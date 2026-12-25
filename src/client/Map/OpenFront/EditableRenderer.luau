@@ -103,7 +103,10 @@ end
 function Renderer.setTerritoryLabelsVisible(s:Renderer,visible:boolean)
 	if s.destroyed or s.territoryLabelsVisible==visible then return end
 	s.territoryLabelsVisible=visible
-	if s.scene then s.scene.layers.Names.Visible=visible end
+	if s.scene then
+		s.scene.layers.Names.Visible=visible
+		if s.scene.extras then s.scene.extras:labelsChanged(); s.scene.extras:step(os.clock(),true) end
+	end
 end
 
 -- UI supplies visible occupied regions, already in absolute screen pixels.
@@ -118,7 +121,15 @@ function Renderer.setLabelOccluders(s:Renderer,rects:{LabelPlacement.Rect})
 		if rect.w>0 and rect.h>0 then table.insert(copy,{x=rect.x,y=rect.y,w=rect.w,h=rect.h}) end
 	end
 	s.labelOccluders=copy
-	if s.scene then s.scene.labelLayoutDirty=true; s.scene.costLayoutDirty=true; s.scene:layoutLabels() end
+	if s.scene then
+		s.scene.labelLayoutDirty=true; s.scene.costLayoutDirty=true; s.scene:layoutLabels()
+		if s.scene.extras then s.scene.extras:step(os.clock(),true) end
+	end
+end
+
+function Renderer.cycleNightLook(s:Renderer): string?
+	if s.destroyed or not s.ready or not s.scene or not s.scene.extras then return nil end
+	return s.scene.extras:cycleNight()
 end
 
 function Renderer.playerNameScreenRect(s:Renderer,id:number,unshifted:boolean?): LabelPlacement.Rect?
@@ -586,6 +597,21 @@ function Renderer.attachState(s: Renderer, state: any)
 	scene:setSpawnPhase(state:inSpawnPhase())
 	scene:setOwnSpawnRing(s.ownSpawnRing)
 	syncNames(); syncRelations()
+	-- Extras may first appear in a delta after the spawn phase. Classic
+	-- matches never load the artwork or allocate either presentation layer.
+	local function syncExtras(reset:boolean)
+		if not state.extras or state.winner~=nil then
+			if scene.extras then scene.extras:destroy(); scene.extras=nil end
+			return
+		end
+		if not scene.extras then
+			scene.extras=require(script.Parent.ExtrasMapOverlay).new(scene,state)
+		elseif reset then
+			scene.extras:reset()
+		end
+		scene.extras:sync(os.clock())
+	end
+	syncExtras(false)
 	s.stateAttached = true
 	table.insert(s.connections,state.NamesChanged:Connect(syncNames))
 	table.insert(s.connections,state.RelationsChanged:Connect(syncRelations))
@@ -593,9 +619,15 @@ function Renderer.attachState(s: Renderer, state: any)
 	table.insert(s.connections,state.AttacksChanged:Connect(function() scene:setAttacks(state.attacks) end))
 	table.insert(s.connections,state.DiplomacyEvents:Connect(function(events: {any}) scene:diplomacyEvents(events, state.tick) end))
 	table.insert(s.connections,state.Snapshot:Connect(function()
+		syncExtras(true)
 		if scene.setCosmeticPreview then scene:setCosmeticPreview(nil) end
 		scene.feel:reset(state.units)
 		scene.artillery:reset(state.units)
+		if scene.effects.comic then
+			scene.effects.comic:clear()
+			table.clear(scene.effects.state.dead)
+			for id,u in state.units do if u.active==false then scene.effects.state.dead[id]=true end end
+		end
 		scene.effects:clearConquests()
 		scene:clearStatusEvents(); scene:setDiplomacy(state.diplomacy)
 	end))
@@ -604,6 +636,7 @@ function Renderer.attachState(s: Renderer, state: any)
 	-- continuing effects stay.
 	if state.Rebound then
 		table.insert(s.connections,state.Rebound:Connect(function()
+			syncExtras(true)
 			if scene.setCosmeticPreview then scene:setCosmeticPreview(nil) end
 			scene.effects:clearConquests()
 			scene:clearStatusEvents(); scene:setDiplomacy(state.diplomacy)
@@ -611,6 +644,7 @@ function Renderer.attachState(s: Renderer, state: any)
 	end
 	table.insert(s.connections,state.PhaseChanged:Connect(function()
 		if state.winner~=nil then
+			syncExtras(true)
 			scene.feel:reset(state.units);scene.artillery:reset({});scene.artillery.stopped=true
 			scene.effects:clearConquests()
 		end
@@ -695,6 +729,7 @@ function Renderer.attachState(s: Renderer, state: any)
 	table.insert(s.connections, state.UnitsMoved:Connect(function(ids: {number}) scene:setMoved(ids, state.tick) end))
 	table.insert(s.connections, state.RailroadsChanged:Connect(function() scene:setRailroads(state.railroads) end))
 	table.insert(s.connections, state.TickApplied:Connect(function(tick: number)
+		syncExtras(false)
 		scene:setTick(tick)
 		scene:setSpawnPhase(state:inSpawnPhase())
 	end))

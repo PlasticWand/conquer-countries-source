@@ -54,6 +54,9 @@ local FieldWorksExecution = require(Executions.FieldWorksExecution)
 local TribeSpawner = require(Executions.TribeSpawner)
 local UpgradeStructureExecution = require(Executions.UpgradeStructureExecution)
 local WinCheckExecution = require(Executions.WinCheckExecution)
+local WondersExecution = require(Executions.WondersExecution)
+local NightExecution = require(Executions.NightExecution)
+local DoctrineExecution = require(Executions.DoctrineExecution)
 
 local AllPlayers = GameTypes.AllPlayers
 local PlayerType = GameTypes.PlayerType
@@ -175,6 +178,17 @@ function Runner.start(self: Runner)
 	local nations = NationCreation.createNationsForGame(gameConfig, data.nations, data.additionalNations, #humans, random)
 	local game = Game.new(humans, nations, data.gameMap, data.miniGameMap, config, data.teamGameSpawnAreas)
 	;(game :: any).mapName = data.name
+	-- Every country's start on this map, for the wonders.
+	if gameConfig.wonders then
+		local cells = {}
+		for _, n in data.nations do
+			local c = n.coordinates
+			if c then
+				table.insert(cells, { name = n.name, x = c[1], y = c[2] })
+			end
+		end
+		;(game :: any).allNationCells = cells
+	end
 	-- Conquest's tutorial (Bruno, 2026-11-16): nobody else expands or attacks
 	-- until the human's first attack (AttackExecution), Skip (releaseAiHold)
 	-- or TUTORIAL_HOLD_TICKS after the spawn phase. Not OpenFront's.
@@ -234,6 +248,10 @@ function Runner.start(self: Runner)
 		game:addExecution(table.unpack(TribeSpawner.new(game, self.gameID, nationCells):spawnTribes(config:bots())))
 	end
 	game:addExecution(WinCheckExecution.new())
+	-- Wonders and nights (Extras.luau) and doctrine cards (Bruno, 2026-12-24).
+	if not gameConfig.extrasLater then
+		self:_addExtras()
+	end
 	if config:doomsdayClockConfig().enabled then
 		game:addExecution(DoomsdayClockExecution.new())
 	end
@@ -420,6 +438,22 @@ function Runner.intent(self: Runner, clientID: string, intent: Intent): (boolean
 		if not game:config():extraWeapons() then
 			return false, "unsupported"
 		end
+	elseif kind == "wonder" then
+		-- PROTOTYPE: ambush or defend a wonder's convoy (WondersExecution.order).
+		if (game :: any).wondersExec == nil then
+			return false, "unsupported"
+		end
+		if type(intent.id) ~= "string" or #intent.id > 20 or type(intent.defend) ~= "boolean" then
+			return false, "badRequest"
+		end
+	elseif kind == "doctrine" then
+		-- A card of the offer on the table, or a swap of it (DoctrineExecution).
+		if (game :: any).doctrineExec == nil then
+			return false, "unsupported"
+		end
+		if type(intent.offer) ~= "number" or not (intent.swap == true or intent.pick == 1 or intent.pick == 2 or intent.pick == 3) then
+			return false, "badRequest"
+		end
 	elseif kind == "quick_chat" then
 		if not isID(intent.recipient) or type(intent.quickChatKey) ~= "string" or QuickChat.keys[intent.quickChatKey] == nil then
 			return false, "badRequest"
@@ -492,6 +526,12 @@ function Runner._createExec(self: Runner, clientID: string, intent: Intent): any
 		return self:_buildAction(player, intent.unit, intent.tile, intent.rocketDirectionUp, intent.amount, intent.troops)
 	elseif kind == "reinforce" then
 		return (require(script.Parent.Executions.ReinforceExecution) :: any).new(player)
+	elseif kind == "wonder" then
+		(self.game :: any).wondersExec:order(player, intent.id, intent.defend)
+		return nil
+	elseif kind == "doctrine" then
+		(self.game :: any).doctrineExec:choose(player, intent.offer, intent.pick, intent.swap == true)
+		return nil
 	end
 	return nil
 end
@@ -979,10 +1019,55 @@ function Runner.isPaused(self: Runner): boolean
 	return self.paused
 end
 
+-- A solo match waits while its player chooses a doctrine card (Bruno,
+-- 2026-12-24): the server takes no steps, except to carry out an order (the
+-- pick, or a swap). Public matches go on, with the cards' own time limit.
+function Runner.isChoosing(self: Runner): boolean
+	if self.gameConfig.gameType ~= "Singleplayer" or self.game == nil or #self.queued > 0 then
+		return false
+	end
+	local exec = (self.game :: any).doctrineExec
+	return exec ~= nil and exec:waiting()
+end
+
 -- The tutorial's hold on everyone else's attacks (Runner.new): on, and how
 -- long it lasts at most after the spawn phase (the tutorial's step limit).
 Runner.TUTORIAL_HOLD_AI = true
 Runner.TUTORIAL_HOLD_TICKS = 750
+
+-- The tutorial's match gets wonders, nights and cards once its steps are over
+-- (Bruno, 2026-12-25: a new player who came for the zombies must meet them in
+-- the first match, after learning to play): the first night this soon after,
+-- the first card once that night is over (Doctrines.AT[1] on top), and at the
+-- latest EXTRAS_LATEST after the start, should the client never say so.
+Runner.EXTRAS_NIGHT = 30 * 10
+Runner.EXTRAS_CARDS = 50 * 10
+Runner.EXTRAS_LATEST = 480 * 10
+
+function Runner._addExtras(self: Runner)
+	local game, config = self.game, self.gameConfig
+	local later = config.extrasLater == true
+	if config.wonders then
+		game:addExecution(WondersExecution.new())
+	end
+	if config.nights then
+		game:addExecution(NightExecution.new(self.gameID, if later then Runner.EXTRAS_NIGHT else nil))
+	end
+	if config.doctrines then
+		game:addExecution(DoctrineExecution.new(self.gameID, if later then Runner.EXTRAS_CARDS else nil))
+	end
+end
+
+-- Lets them in now. Returns whether it did (once a match).
+function Runner.openExtras(self: Runner): boolean
+	local me = self :: any
+	if self.game == nil or self.gameConfig.extrasLater ~= true or me.extrasOpen then
+		return false
+	end
+	me.extrasOpen = true
+	self:_addExtras()
+	return true
+end
 
 -- Ends the tutorial's hold now (the player pressed Skip).
 function Runner.releaseAiHold(self: Runner)
@@ -1013,6 +1098,9 @@ function Runner.step(self: Runner)
 		if self.holdEndsAt and game:ticks() >= self.holdEndsAt then
 			game.aiHold = false
 		end
+	end
+	if self.gameConfig.extrasLater and game.startTick and game:ticks() - game.startTick >= Runner.EXTRAS_LATEST then
+		self:openExtras()
 	end
 	-- GameRunner: name anchors, recomputed on its schedule.
 	self.namesChanged = self.names:update(game, wasInSpawnPhase)

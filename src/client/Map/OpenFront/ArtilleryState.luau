@@ -23,10 +23,16 @@ function State.clipLine(x0:number,y0:number,x1:number,y1:number,w:number,h:numbe
 	return x0+lo*dx,y0+lo*dy,x0+hi*dx,y0+hi*dy
 end
 
-local function record(u:any):any?
+local function launches(kind:string):boolean
+	return Visual.isNuke(kind) and kind~='MIRV Warhead'
+end
+local function record(u:any,comic:any):any
 	local _,structure=Visual.sprite(u)
-	if not structure and not State.projectiles[u.type] and u.type~='SAMMissile' and u.type~='Shell' then return nil end
-	return {type=u.type,owner=u.owner,tile=u.tile,active=u.active~=false,dark=u.dark==true,level=u.level or 1,waiting=(u.waitTicks or 0)>0,target=u.targetUnitId}
+	if not structure and not State.projectiles[u.type] and u.type~='SAMMissile' and u.type~='Shell'
+		and not (comic and launches(u.type)) then return nil end
+	local queue=u.missileTimerQueue
+	return {type=u.type,owner=u.owner,tile=u.tile,active=u.active~=false,dark=u.dark==true,level=u.level or 1,
+		waiting=(u.waitTicks or 0)>0,target=u.targetUnitId,lastLaunch=if queue then queue[#queue] else nil}
 end
 
 function State.new(width:number,specs:any?):any
@@ -35,7 +41,9 @@ end
 function State.seed(self:any,units:{[number]:any})
 	table.clear(self.seen);table.clear(self.marks);table.clear(self.flights);table.clear(self.samTargets);table.clear(self.coastal)
 	for id,u in units do
-		self.seen[id]=record(u)
+		local prior=record(u,self.comic)
+		if self.comic and prior then prior.snapshot=true end
+		self.seen[id]=prior
 		if u.type=='Coastal Battery' and u.active~=false and not u.underConstruction then self.coastal[u.tile]=u.owner end
 		if u.type=='Paratroopers' and u.active~=false then
 			local x,y=u.tile%self.width,math.floor(u.tile/self.width)
@@ -84,13 +92,33 @@ function State.updates(self:any,updates:{any},removed:{number},visible:(number,n
 		if u.type=='Coastal Battery' and u.active~=false and not u.underConstruction then self.coastal[u.tile]=u.owner end
 	end
 	for _,u in updates do
-		local before,after=self.seen[u.id],record(u)
+		local before,after=self.seen[u.id],record(u,self.comic)
+		if before and before.snapshot and after then after.snapshot=true end
 		self.seen[u.id]=after
 		if before and after and before.active and before.type==after.type then
 			if after.active and after.dark and not before.dark and u.type~='Field Works' and visible(u.tile) then mark(self,'switchOff',u.tile,now,scale) end
 			if u.type=='Field Works' and not after.active and visible(u.tile) then mark(self,'fieldFade',u.tile,now,scale) end
 		end
-		if u.type=='Shell' then
+		local comic=self.comic
+		if comic and u.type=='SAM Launcher' then
+			-- SAM missiles already moved several steps at first replication.
+			-- Only a new firing tick at an existing launcher, never a level-up.
+			if before and before.active and after.active and before.owner==after.owner and before.level==after.level
+				and after.lastLaunch and (not before.lastLaunch or after.lastLaunch>before.lastLaunch)
+				and visible(u.tile) then comic:emit('launch',u.tile,now*1000,8) end
+		end
+		if comic and launches(u.type) then
+			if not after.snapshot and (not before or before.waiting) and after.active and not after.waiting then
+				local source=u.sourceTile or (if before then before.tile else u.lastTile) or u.tile
+				if visible(source) then comic:emit('launch',source,now*1000,16) end
+			end
+		elseif comic and u.type=='Shell' then
+			local source=u.sourceTile
+			if source and (not before or before.pendingDirection) and (after.active or u.reachedTarget) then
+				after.pendingDirection=source==u.tile and after.active
+				if visible(source) then comic:muzzle(source,u.tile,now*1000) end
+			end
+		elseif u.type=='Shell' then
 			-- Ordinary Shells keep their existing mobile/trail/impact renderer.
 			-- Only a first record at a confirmed friendly battery identifies its
 			-- muzzle; do not guess a source from the nearest gun or any Warship.
@@ -115,10 +143,14 @@ function State.updates(self:any,updates:{any},removed:{number},visible:(number,n
 			-- Its final reachedTarget also means a fizzle. Only a building's
 			-- confirmed dark transition can emit the switch-off accent above.
 		elseif State.projectiles[u.type] then
-			if (not before or before.waiting) and (u.waitTicks or 0)<=0 and (u.active~=false or u.reachedTarget==true) then
+			if not after.snapshot and (not before or before.waiting) and (u.waitTicks or 0)<=0 and (u.active~=false or u.reachedTarget==true) then
 				local source=u.sourceTile
 				if source==nil and u.active~=false and (u.lastTile==nil or u.lastTile==u.tile) then source=u.tile end
-				if source~=nil and visible(source) then mark(self,"muzzle",source,now,scale) end
+				if source~=nil and visible(source) then
+					if not comic then mark(self,"muzzle",source,now,scale)
+					elseif u.type=='Air Strike' then comic:emit('launch',source,now*1000,16)
+					else comic:muzzle(source,u.targetTile or u.tile,now*1000) end
+				end
 			end
 			if u.active==false and u.reachedTarget==true and (not before or before.active) then
 				local tile=u.targetTile or u.tile
@@ -127,8 +159,13 @@ function State.updates(self:any,updates:{any},removed:{number},visible:(number,n
 				end
 				if visible(tile) then
 					local spec=self.specs[u.type]
-					mark(self,if u.type=='Air Strike' then 'airImpact' elseif u.type=='Railgun Shot' then 'railImpact' else 'impact',
-						tile,now,scale,nil,u.sourceTile,if spec then spec.radius else 0)
+					if comic then
+						if spec then comic:emit('strike',tile,now*1000,spec.radius*2/.9)
+						else comic:emit('hit',tile,now*1000,13) end
+					else
+						mark(self,if u.type=='Air Strike' then 'airImpact' elseif u.type=='Railgun Shot' then 'railImpact' else 'impact',
+							tile,now,scale,nil,u.sourceTile,if spec then spec.radius else 0)
+					end
 				end
 			end
 		elseif before and after and before.active and after.active and before.owner==after.owner

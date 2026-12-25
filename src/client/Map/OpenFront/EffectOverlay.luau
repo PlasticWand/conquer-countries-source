@@ -3,6 +3,7 @@
 -- Native text, 64px spawn masks and UIStroke shockwaves approximate GL edges.
 local Atlas = require(script.Parent.FxAtlas)
 local Fx = require(script.Parent.FxState)
+local Comic = require(script.Parent.ComicFx)
 local Spawn = require(script.Parent.SpawnOverlay)
 local Camera = require(script.Parent.CameraTransform)
 local Policy = require(script.Parent.RenderPolicy)
@@ -17,10 +18,35 @@ local colors:any={}
 local function initColors()
 	if colors.white then return end
 	colors.white=Color3.new(1,1,1)
+	colors.blast=Color3.fromRGB(255,203,174)
 	colors.gold=Color3.new(Cosmetics.gold.r,Cosmetics.gold.g,Cosmetics.gold.b)
 	colors.ironRoad=Color3.new(Cosmetics.ironRoad.r,Cosmetics.ironRoad.g,Cosmetics.ironRoad.b)
 	colors.dark=Color3.new(Cosmetics.outline.r,Cosmetics.outline.g,Cosmetics.outline.b)
 	colors.stampFill,colors.stampOutline=Color3.fromRGB(38,37,31),Color3.fromRGB(245,237,209)
+end
+-- Start under the match cover. Never join this job on the first-paint path.
+-- Keep completion state per URL, so a refused texture affects only its sheet.
+local function preload(comic:any)
+	local provider=game:GetService('ContentProvider')
+	-- Labels, not the bare URLs: PreloadAsync answers Failure for an image's URL
+	-- string even when it is fine (Studio, 2026-12-25).
+	local labels,loaded,byId={},{},{}
+	for _,s in Comic.sheets :: {[string]:any} do
+		local l=Instance.new('ImageLabel')
+		l.Image=s.url
+		table.insert(labels,l)
+		byId[string.match(s.url,'%d+') :: string]=s.url
+	end
+	comic.loaded=loaded
+	comic.labels=labels -- (held, so the sheets stay in memory for the match)
+	comic.job=task.defer(function()
+		pcall(function()
+			provider:PreloadAsync(labels,function(url,status)
+				local id=string.match(url,'%d+')
+				loaded[if id and byId[id] then byId[id] else url]=status==Enum.AssetFetchStatus.Success
+			end)
+		end)
+	end)
 end
 local function tintColor(tint:any):Color3
 	return if tint==Cosmetics.gold then colors.gold elseif tint==Cosmetics.ironRoad then colors.ironRoad else colors.white
@@ -39,11 +65,15 @@ function Effects.new(renderer: any, world: Frame?, worldUnit: number?): any
 	end
 	local touch=game:GetService('UserInputService').TouchEnabled==true
 	local maskCap=if touch then Policy.falloutTouchMasks else Policy.falloutDesktopMasks
+	local comic=if Policy.comicFx then Comic.new(renderer,touch) else nil
+	if comic then preload(comic) end
 	local options={spriteCap=if touch then Policy.falloutTouchSprites else Policy.falloutDesktopSprites,maskCap=maskCap,
+		comic=comic,
 		warshipSmoke=Policy.smoothShips,
 		defenseExplosionScale=Policy.defenseExplosionScale,defenseSmokeLifetimeMs=Policy.defenseSmokeLifetimeMs,falloutLifetimeMs=Policy.falloutLifetimeMs,
 		stagedConquests=true}
 	return setmetatable({renderer = renderer, world = world, worldUnit=worldUnit or 1, state = Fx.new(renderer.core.width,options), atlas = nil, content = nil,
+		comic=comic,cloudLayer=if comic then layer(parent('Telegraphs'),'ComicFx',7) else nil,
 		spawn = layer(parent('SpawnGlow'),'SpawnGlow',2), fx = layer(parent('Effects'),'Effects',8), text = layer(parent('WorldText'),'WorldText',14),
 		falloutLayer=layer(parent('FalloutGlow'),'FalloutGlow',3),
 		masks=Masks.new(renderer.core.width,renderer.core.height,Policy.falloutMaskSize,maskCap,Policy.falloutLifetimeMs),
@@ -104,7 +134,7 @@ end
 function Effects.prepare(self: any): boolean
 	self.prepareFrame+=1
 	local loading=self.renderer.options and self.renderer.options.firstPaint=='full' and not self.renderer.ready
-	if not self.atlas and (loading or #self.centers>0 or #self.state.sprites>0) then content(self); return true end
+	if not self.atlas and (loading or #self.centers>0 or #self.state.sprites>0 or (self.comic and self.comic.needsAtlas)) then content(self); return true end
 	return prepareMasks(self,os.clock()*1000)
 end
 local function point(self: any, x: number, y: number): (number,number)
@@ -211,10 +241,117 @@ local function drawConquestStamp(self:any,now:number)
 	f.Position=UDim2.fromOffset(x,y); f.TextTransparency=alpha; f.TextStrokeTransparency=.4+.6*alpha
 end
 
+local function comicView(self:any,z:number):ImageLabel?
+	if self.budget<=0 then return nil end
+	self.budget-=1
+	local f=Instance.new('ImageLabel')
+	f.Name,f.BackgroundTransparency,f.BorderSizePixel,f.ZIndex='ComicSprite',1,0,z
+	f.Visible=false; f.Parent=self.cloudLayer
+	return f
+end
+
+-- Same sinking silhouette, heading and sinking curve as the source pass.
+local function hull(self:any,e:any,x:number,y:number,scale:number,elapsed:number)
+	local art=self.renderer.scene and self.renderer.scene.shipArt
+	local smooth=Policy.smoothShips and art and art.content
+	if not smooth and not self.content then self.comic.needsAtlas=true; return end
+	local f=e.hull or comicView(self,6)
+	if not f then return end
+	e.hull=f
+	local age=elapsed/1260
+	if smooth then
+		if e.hullStart~=e.start or e.hullArt~=art.content then
+			f.ImageContent=art.content; f.ResampleMode=Enum.ResamplerMode.Default
+			f.ImageRectOffset,f.ImageRectSize=Vector2.new(1,ShipArt.cell+1),Vector2.new(ShipArt.size,ShipArt.size)
+			local c=self.renderer.core.palette[e.shipOwner]
+			f.ImageColor3=if c then Color3.new(c.fill.r,c.fill.g,c.fill.b) else colors.white
+			e.hullStart,e.hullArt=e.start,art.content
+		end
+		f.Rotation=(e.heading or 0)+age*22; f.ImageTransparency=age
+		rect(f,x,y+age*.8*scale,13*scale*(1-.35*age),13*scale*(1-.65*age))
+	else
+		local cfg=Atlas.rows[6]
+		if e.hullArt~=self.content then
+			f.ImageContent=self.content; f.ResampleMode=Enum.ResamplerMode.Pixelated
+			f.ImageColor3=colors.white; f.Rotation=0; f.ImageTransparency=0
+			f.ImageRectSize=Vector2.new(cfg[1],cfg[2]); e.hullArt=self.content
+		end
+		local offset=Vector2.new(math.floor(elapsed/cfg[5])*cfg[1],cfg[3])
+		if f.ImageRectOffset~=offset then f.ImageRectOffset=offset end
+		rect(f,x,y,cfg[1]*scale,cfg[2]*scale)
+	end
+	if not f.Visible then f.Visible=true end
+end
+
+local function drawComic(self:any,now:number,scale:number)
+	local comic,c,core=self.comic,self.renderer.camera,self.renderer.core
+	local count=0
+	for _,e in comic.slots do
+		local size=if now<e.finish then Comic.project(c,e) else 0
+		if size>0 and e.falloutTile then
+			e.hidden=bit32.band(buffer.readu16(core.tileState,e.falloutTile*2),8192)==0
+			if e.hidden then size=0 end
+		end
+		if e.hull and e.hull.Visible and (size==0 or not e.shipOwner) then e.hull.Visible=false end
+		if size==0 then
+			if e.view and e.view.Visible then e.view.Visible=false end
+			continue
+		end
+		local elapsed=now-e.start
+		local x,y=point(self,e.x,e.y)
+		if e.shipOwner then hull(self,e,x,y,scale,elapsed) end
+		local s=e.sheet
+		local ready=comic.loaded[s.url]
+		local cfg=Atlas.rows[s.fallback+1]
+		if not ready and not self.content then comic.needsAtlas=true end
+		if (ready and elapsed>=s.ms*16 and not e.loop)
+			or (not ready and (not self.content or (not cfg[6] and elapsed>=cfg[4]*cfg[5]))) then
+			if e.view and e.view.Visible then e.view.Visible=false end
+			continue
+		end
+		local f=e.view or comicView(self,7)
+		if not f then continue end
+		e.view=f; count+=1
+		local texture=if ready then s.url else s.fallback
+		if e.texture~=texture then
+			if ready then
+				f.Image=s.url; f.ResampleMode=Enum.ResamplerMode.Default; f.ImageRectSize=Vector2.new(256,256)
+			else
+				f.ImageContent=self.content; f.ResampleMode=Enum.ResamplerMode.Pixelated; f.ImageRectSize=Vector2.new(cfg[1],cfg[2])
+			end
+			e.texture,e.frame=texture,nil
+		end
+		local index=if ready then Comic.frame(e,now) else math.floor(elapsed/cfg[5])%cfg[4]
+		if e.frame~=index then
+			f.ImageRectOffset=if ready then Vector2.new(index%4*256,math.floor(index/4)*256) else Vector2.new(index*cfg[1],cfg[3])
+			e.frame=index
+		end
+		local side=size*scale/c.scale
+		local height=if ready then side else side*cfg[2]/cfg[1]
+		local cy=y+(if ready then (.5-s.ground)*height else 0)
+		if e.px~=x or e.py~=cy or e.side~=side or e.height~=height then
+			rect(f,x,cy,side,height)
+			e.px,e.py,e.side,e.height=x,cy,side,height
+		end
+		local color=if e.tint then colors.blast else colors.white
+		local alpha=1
+		if e.loop then
+			local age=elapsed/(e.finish-e.start)
+			alpha=math.min(1,age/.05,(1-age)/.35)
+		end
+		if f.ImageTransparency~=1-alpha then f.ImageTransparency=1-alpha end
+		if f.ImageColor3~=color then f.ImageColor3=color end
+		if f.Rotation~=e.rotation then f.Rotation=e.rotation end
+		if not f.Visible then f.Visible=true end
+	end
+	self.comicVisible=count
+end
+
 function Effects.step(self: any, now: number)
 	if self.destroyed then return end
 	self.state:tick(now); self.budget = 25
 	local scale, count = if self.world then self.worldUnit else self.renderer.camera.scale,0
+	if self.comic then drawComic(self,now,scale) end
 	for _, e in self.state.sprites do
 		if e.fallout then
 			local tx,ty=math.floor(e.x),math.floor(e.y)
@@ -272,6 +409,10 @@ function Effects.step(self: any, now: number)
 		local t = math.clamp((now-e.start)/e.lifetime,0,1)
 		local x,y = point(self,e.x,e.y)
 		local radius = t*e.radius*scale
+		if e.extras then
+			local zoom=self.renderer.camera.scale
+			radius=t*math.clamp(e.radius*zoom,12,30)*scale/zoom
+		end
 		if radius>0 and visible(self,x,y,radius*2,radius*2) then
 			local f = self.rings[count+1]
 			if not f and self.budget>0 then
@@ -367,6 +508,11 @@ end
 function Effects.destroy(self: any)
 	if self.destroyed then return end
 	self.destroyed=true; self.state:clear()
+	if self.comic then
+		local job=self.comic.job
+		if coroutine.status(job)=='suspended' then task.cancel(job) end
+		self.cloudLayer:Destroy(); table.clear(self.comic.slots); self.comic.labels=nil
+	end
 	self.spawn:Destroy(); self.fx:Destroy(); self.text:Destroy(); self.falloutLayer:Destroy()
 	if self.conquestStamp then self.conquestStamp:Destroy(); self.conquestStamp=nil end
 	if self.maskAtlas then self.maskAtlas:Destroy(); self.maskAtlas=nil end

@@ -71,7 +71,7 @@ def upload(path):
 
 
 args = sys.argv[1:]
-DESCRIPTION = "Conquest UI art (original, code-drawn)"
+DESCRIPTION = "Conquest UI art (original)"
 if args[:1] == ["--openfront"]:
     args = args[1:]
     DESCRIPTION = 'Conquest UI art. Contains OpenFront resources, CC BY-SA 4.0, credit "OpenFront".'

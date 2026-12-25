@@ -52,6 +52,10 @@ export type GameConfig = {
 	disableAlliances: boolean?,
 	spawnImmunityDuration: number?,
 	extraWeapons: boolean?, -- Conquest's Arsenal
+	doctrines: boolean?, -- Conquest's cards (Doctrines.luau)
+	wonders: boolean?, -- Conquest's Steal the Wonders (Extras.luau)
+	nights: boolean?, -- Conquest's nights (Extras.luau)
+	extrasLater: boolean?, -- the three above wait for Runner.openExtras (the tutorial)
 	-- Conquest: RoWorld's AI layer, off in OpenFront's own rules (HumanProtection.luau).
 	humanGrace: boolean?,
 	humanWarLimit: boolean?,
@@ -440,6 +444,17 @@ function Config.troopIncreaseRate(self: Config, player: PlayerLike): number
 		end
 	end
 
+	-- A doctrine card (Doctrines.luau).
+	local mods = (player :: any).mods
+	if mods and mods.troopRate then
+		toAdd *= mods.troopRate
+	end
+	-- PROTOTYPE: each wonder at home (WondersExecution).
+	local wonders = (player :: any).wonders
+	if wonders then
+		toAdd *= 1 + 0.1 * wonders
+	end
+
 	return math.min(troops + toAdd, max) - troops
 end
 
@@ -460,8 +475,9 @@ function Config.nukeMagnitudes(_self: Config, unitType: string): { inner: number
 	elseif unitType == UnitType.HydrogenBomb then
 		return { inner = 80, outer = 100 }
 	elseif unitType == UnitType.MegaNuke then
-		-- Conquest's Arsenal: twice the Atom Bomb's radius (4x the area).
-		return { inner = 24, outer = 60 }
+		-- Conquest's Arsenal: the biggest bomb, 1.7x the Hydrogen Bomb's land
+		-- (Bruno, 2026-12-25; it was RoWorld's 24 / 60, under the free Hydrogen).
+		return { inner = 100, outer = 130 }
 	elseif unitType == UnitType.Scattershot then
 		-- Its own crater is an Atom Bomb's (RoWorld's); the warheads it
 		-- carries are MIRV warheads.

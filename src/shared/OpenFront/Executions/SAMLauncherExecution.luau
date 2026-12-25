@@ -148,7 +148,8 @@ function Targeting._computeTargetScore(self: Targeting, target: Target): number
 		targetTile = if #trajectory > 0 then trajectory[#trajectory].tile else samTile
 	end
 	local distToSilo = mg:manhattanDist(samTile, targetTile)
-	local typeBonus = if unit:type() == UnitType.HydrogenBomb then 70_001 else 0
+	-- (Conquest: the Mega Nuke, bigger still, is as urgent.)
+	local typeBonus = if unit:type() == UnitType.HydrogenBomb or unit:type() == UnitType.MegaNuke then 70_001 else 0
 	local distanceBonus = math.max(0, 200_000 - distToSilo * 1000)
 	local urgencyBonus = math.max(0, 10_000 - timeToExplode * 100)
 	return typeBonus + distanceBonus + urgencyBonus

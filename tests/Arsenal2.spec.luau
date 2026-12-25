@@ -82,13 +82,15 @@ return function(t)
 		t.ok(snap.arsenal.reinforceReadyAt > game:ticks(), "and when it's ready again")
 	end)
 
-	t.test("Mega Nuke: buildable only when unlocked, and twice the Atom Bomb's radius", function()
+	t.test("Mega Nuke: buildable only when unlocked, and the biggest bomb", function()
 		local c = EngineConfig.new({ difficulty = "Medium" } :: any, false)
-		t.eq(c:nukeMagnitudes("Mega Nuke").outer, 2 * c:nukeMagnitudes("Atom Bomb").outer)
+		for _, other in { "Atom Bomb", "Hydrogen Bomb", "MIRV Warhead", "Scattershot" } do
+			t.ok(c:nukeMagnitudes("Mega Nuke").outer > c:nukeMagnitudes(other).outer, `bigger than the {other}`)
+		end
 		t.ok(c:nukeSpeed("Mega Nuke") < c:nukeSpeed("Atom Bomb"), "slower, so it's seen longer")
 		local locked = start(true, nil)
 		local me = locked.game:playerByClientID("1001")
-		me:addGold(10_000_000)
+		me:addGold(20_000_000)
 		t.eq(me:canBuild("Mega Nuke", me:spawnTile()), false, "locked")
 		local snap = Replication.newReplicator(locked):snapshot("1001")
 		t.eq(snap.costs["Mega Nuke"], nil, "no price for those who can't build it")
@@ -96,7 +98,8 @@ return function(t)
 		me = runner.game:playerByClientID("1001")
 		t.eq(me:hasExtraWeapon("megaNuke"), true)
 		local costs = Replication.newReplicator(runner):snapshot("1001").costs
-		t.eq(costs["Mega Nuke"], 2_500_000)
+		t.eq(costs["Mega Nuke"], 10_000_000)
+		t.eq(costs["Mega Nuke"], 2 * costs["Hydrogen Bomb"])
 		local off = start(false, { megaNuke = true })
 		t.eq(off.game:playerByClientID("1001"):hasExtraWeapon("megaNuke"), false, "flag off: no extra weapons")
 	end)
@@ -107,7 +110,7 @@ return function(t)
 		local runner = start(true, { megaNuke = true })
 		local game = runner.game
 		local me = game:playerByClientID("1001")
-		me:addGold(10_000_000)
+		me:addGold(20_000_000)
 		local tiles = me:tiles():values()
 		me:buildUnit("Missile Silo", tiles[1], {})
 		local aim = tiles[#tiles]
@@ -127,7 +130,41 @@ return function(t)
 		t.eq(launched, true, "launched")
 		t.eq(landed, true, "detonated without an error")
 		t.eq(city:isActive(), false, "the City at ground zero is destroyed")
-		t.ok(gold - me:gold() >= 2_500_000 - 100_000, "paid 2.5M (less income in flight)")
+		t.ok(gold - me:gold() >= 10_000_000 - 200_000, "paid 10M (less income in flight)")
+	end)
+
+	t.test("Mega Nuke: its crater is bigger than the Hydrogen Bomb's", function()
+		local crater = {}
+		for _, bomb in { "Hydrogen Bomb", "Mega Nuke" } do
+			local runner = start(true, { megaNuke = true })
+			local game = runner.game
+			local me, map = game:playerByClientID("1001"), game:map()
+			local aim = me:tiles():values()[1]
+			local ax, ay = map:x(aim), map:y(aim)
+			local silo = nil
+			for y = math.max(0, ay - 150), math.min(map:height() - 1, ay + 150) do
+				for x = math.max(0, ax - 150), math.min(map:width() - 1, ax + 150) do
+					local tile = map:ref(x, y)
+					if map:isLand(tile) and not map:isImpassable(tile) and game:owner(tile) ~= me then
+						me:conquer(tile)
+						if silo == nil and (x - ax) ^ 2 + (y - ay) ^ 2 > 140 ^ 2 then
+							silo = tile
+						end
+					end
+				end
+			end
+			me:addGold(20_000_000)
+			me:buildUnit("Missile Silo", silo, {})
+			local before = game:numTilesWithFallout()
+			runner:intent("1001", { type = "build_unit", unit = bomb, tile = aim })
+			local most = 0
+			for _ = 1, 120 do
+				runner:step()
+				most = math.max(most, game:numTilesWithFallout() - before)
+			end
+			crater[bomb] = most
+		end
+		t.ok(crater["Mega Nuke"] > crater["Hydrogen Bomb"] * 1.3, `{crater["Mega Nuke"]} against {crater["Hydrogen Bomb"]} tiles`)
 	end)
 
 	t.test("Mega Nuke: the build preview answers, with the silo's aim", function()
@@ -137,7 +174,7 @@ return function(t)
 		t.eq(off:buildPreview("1001", off.game:playerByClientID("1001"):spawnTile(), "Mega Nuke"), nil, "flag off: no preview")
 		local runner = start(true, { megaNuke = true })
 		local me = runner.game:playerByClientID("1001")
-		me:addGold(10_000_000)
+		me:addGold(20_000_000)
 		local tiles = me:tiles():values()
 		me:buildUnit("Missile Silo", tiles[1], {})
 		local preview = runner:buildPreview("1001", tiles[#tiles], "Mega Nuke") :: any

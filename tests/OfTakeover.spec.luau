@@ -116,7 +116,10 @@ return function(t)
 			rosters += 1
 		end)
 		t.ok(runner:takeOver("1001"), "done")
-		client:applySnapshot(rep:snapshot("1001"), true)
+		local snap = rep:snapshot("1001")
+		snap.extras = { version = 99, news = {}, wonders = {}, things = {} }
+		client:applySnapshot(snap, true)
+		t.eq(client.extras, snap.extras, "the wonders' board comes with it")
 		t.eq(snapshots, 0, "no new match on the client")
 		t.eq(rebounds, 1, "rebound once")
 		t.eq(rosters, 1, "the roster redraws (her name on the nation)")

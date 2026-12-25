@@ -1,5 +1,6 @@
 -- lune run tests/run [filter]     every spec (filter: part of a case's name)
 -- lune run tests/run @<Spec>      one spec file (scripts/test_parallel.py)
+-- lune run tests/run @<Spec>:2/4  its 2nd, 6th, 10th... case (a slow spec in parts)
 -- Runs every tests/*.spec.luau. A spec returns function(t) and registers
 -- cases with t.test(name, fn); assertions raise errors.
 
@@ -17,9 +18,15 @@ end
 
 local filter: string? = process.args[1]
 local only: string? = if filter then filter:match("^@(.+)$") else nil
+local part, parts = 1, 1
 if only then
 	filter = nil
+	local name, i, n = only:match("^(.-):(%d+)/(%d+)$")
+	if name then
+		only, part, parts = name, tonumber(i) :: number, tonumber(n) :: number
+	end
 end
+local seen = 0 -- cases registered so far (the parts deal them out in turn)
 
 local passed, failed = 0, 0
 local failures: { string } = {}
@@ -77,6 +84,10 @@ local currentSpec = ""
 function t.test(name: string, fn: () -> ())
 	local full = `{currentSpec} > {name}`
 	if filter and not full:lower():find(filter:lower(), 1, true) then
+		return
+	end
+	seen += 1
+	if (seen - 1) % parts ~= part - 1 then
 		return
 	end
 	local ok, err = pcall(fn)

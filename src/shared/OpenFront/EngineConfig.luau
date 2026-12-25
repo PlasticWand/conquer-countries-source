@@ -282,9 +282,9 @@ function EngineConfig._unitCost(self: EngineConfig, unitType: string): CostFn
 			return 5_000_000
 		end, { UnitType.HydrogenBomb })
 	elseif unitType == UnitType.MegaNuke then
-		-- Conquest's Arsenal.
+		-- Conquest's Arsenal: twice the Hydrogen Bomb (Bruno, 2026-12-25; was 2.5M).
 		return self:_costWrapper(function(_n: number): number
-			return 2_500_000
+			return 10_000_000
 		end, { UnitType.MegaNuke })
 	elseif unitType == UnitType.Scattershot then
 		-- Conquest's Arsenal: 3.75M a launch (RoWorld's).
@@ -331,7 +331,9 @@ function EngineConfig._unitCost(self: EngineConfig, unitType: string): CostFn
 			if player:type() == PlayerType.Human and self:_hasInfiniteGoldFor(player) then
 				return 0
 			end
-			return 25_000_000 + game:mirvsLaunched() * 15_000_000
+			local cost = 25_000_000 + game:mirvsLaunched() * 15_000_000
+			local mods = player.mods -- a doctrine card's
+			return if mods and mods.cost and mods.cost.MIRV then math.floor(cost * mods.cost.MIRV) else cost
 		end
 	elseif unitType == UnitType.MissileSilo then
 		return self:_costWrapper(function(_n: number): number
@@ -415,7 +417,11 @@ function EngineConfig._costWrapper(self: EngineConfig, costFn: (number) -> numbe
 		for _, t in types do
 			numUnits += math.min(player:unitsOwned(t), player:unitsConstructed(t))
 		end
-		return math.floor(costFn(numUnits + (extraUnits or 0)))
+		local cost = costFn(numUnits + (extraUnits or 0))
+		-- A doctrine card's price cut (`types[1]` is the unit priced).
+		local mods = player.mods
+		local cut = if mods and mods.cost then mods.cost[types[1]] else nil
+		return math.floor(if cut then cost * cut else cost)
 	end
 end
 
@@ -595,6 +601,10 @@ end
 function EngineConfig.goldAdditionRate(self: EngineConfig, player: Config.PlayerLike): number
 	local multiplier = self:_goldMultiplierFor(player)
 	local baseRate = if player:type() == PlayerType.Bot then 50 else 100
+	local mods = (player :: any).mods -- a doctrine card's
+	if mods and mods.gold then
+		multiplier *= mods.gold
+	end
 	return math.floor(baseRate * multiplier)
 end
 

@@ -1,7 +1,7 @@
 --!strict
 -- Native-property/lifecycle shim; excludes GUI layout, native images and GPU.
 local fs,luau,roblox = require('@lune/fs'),require('@lune/luau'),require('@lune/roblox')
-return function(): any
+return function(comicFx:boolean?): any
 	local Harness = luau.load(fs.readFile('tests/harness.luau'))()
 	local root = Harness.mount('src/client/Map/OpenFront','OpenFront')
 	local env: any = {objects={},images={},slots={},failFx=false}
@@ -57,6 +57,7 @@ return function(): any
 		return typeof(value)
 	end,Instance={new=instance},Vector2=roblox.Vector2,UDim=roblox.UDim,UDim2=roblox.UDim2,
 		Color3=roblox.Color3,ColorSequence=roblox.ColorSequence,ColorSequenceKeypoint=roblox.ColorSequenceKeypoint,
+		NumberSequence=roblox.NumberSequence,Rect=roblox.Rect,
 		Enum=roblox.Enum,Content={fromObject=function(o) return o end},
 		game={GetService=function(_,name)
 			if name=='ReplicatedStorage' then return {Shared=Harness.shared()} end
@@ -68,6 +69,13 @@ return function(): any
 			if name=='RunService' then return {RenderStepped=env.render,IsStudio=function() return env.studio==true end} end
 			if name=='Players' then env.player=env.player or instance('Player');return {LocalPlayer=env.player} end
 			if name=='UserInputService' then return env.uis end
+			if name=='ContentProvider' then return {PreloadAsync=function(_,labels,done)
+				-- As Roblox: an image needs an instance, a bare URL answers Failure.
+				local urls={}
+				for i,l in labels do assert(type(l)~='string','PreloadAsync fails image URLs; pass ImageLabels'); urls[i]=l.Image end
+				env.preloaded,env.assetDone=urls,done
+				if env.holdPreload then coroutine.yield() end
+			end} end
 			assert(name=='AssetService')
 			return {CreateEditableImage=function(_,options)
 				if env.failShips and options.Size.X==516 and options.Size.Y==516 then return nil end
@@ -100,11 +108,25 @@ return function(): any
 	end
 	local loaded={}
 	local function load(node: any): any
-		if node~=root.EditableRenderer and node~=root.SceneOverlay and node~=root.EffectOverlay and node~=root.MapInput
-			and node~=root.BuildPreviewController and node~=root.NameStatusOverlay and node~=root.SabotageReachOverlay and node~=root.TitleOverlay then return Harness.require(node) end
+		if node==root.ExtrasMapOverlay and not loaded[node] then
+			local ui=Harness.mount('src/client/Ui','Ui')
+			root.Parent={Parent={Ui=ui}}
+			loaded[ui.Theme]={font={typewriter='Nunito',stencil='Bangers'}}
+			loaded[ui.UiAssets]=luau.load(fs.readFile(ui.UiAssets.path),{environment=native,injectGlobals=true})()
+		end
 		if loaded[node] then return loaded[node] end
+		if node~=root.EditableRenderer and node~=root.SceneOverlay and node~=root.EffectOverlay and node~=root.MapInput
+			and node~=root.ExtrasMapOverlay and node~=root.NightLooks
+			and node~=root.BuildPreviewController and node~=root.NameStatusOverlay and node~=root.SabotageReachOverlay and node~=root.TitleOverlay then return Harness.require(node) end
 		local globals=table.clone(native); globals.script,globals.require=node,load
 		if node==root.BuildPreviewController then globals.task=previewTask end
+		if node==root.EffectOverlay then
+			globals.task={defer=function(fn)
+				local job=coroutine.create(fn)
+				assert(coroutine.resume(job))
+				return job
+			end,cancel=coroutine.close}
+		end
 		if node==root.BuildPreviewController or node==root.MapInput then globals.os={clock=function() return env.now end} end
 		local module=luau.load(fs.readFile(node.path),{debugName=node.Name,environment=globals,injectGlobals=true})()
 		loaded[node]=module; return module
@@ -112,6 +134,8 @@ return function(): any
 	env.Renderer,env.Scene,env.Effects=load(root.EditableRenderer),load(root.SceneOverlay),load(root.EffectOverlay)
 	env.Preview=load(root.BuildPreviewController)
 	env.policy=load(root.RenderPolicy)
+	-- Existing atlas/source parity fixtures exercise the rollback switch.
+	env.policy.comicFx=comicFx==true
 	env.instance=instance
 	env.client=function()
 		local shared=Harness.shared()

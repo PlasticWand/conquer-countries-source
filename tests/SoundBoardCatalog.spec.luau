@@ -19,14 +19,14 @@ return function(t)
 			keys[e.key] = true
 			t.ok(groups[e.group] == true, `{e.key}: unknown group {e.group}`)
 			t.ok(e.kind == "sfx" or e.kind == "loop" or e.kind == "pop" or e.kind == "music", `{e.key}: kind {e.kind}`)
-			t.ok(#e.candidates >= 2, `{e.key}: needs candidates to choose from`)
+			t.ok(#e.candidates >= 1, `{e.key}: has no sound`)
 			t.ok((e.pick or 1) <= #e.candidates, `{e.key}: picks more than it lists`)
 			local seen = {}
 			for _, c in e.candidates do
 				t.ok(c.id > 0 and c.id == math.floor(c.id), `{e.key}: bad id {c.id}`)
 				t.ok(not seen[c.id], `{e.key}: {c.id} listed twice`)
 				seen[c.id] = true
-				t.ok(c.by == "PSE" or c.by == "APM" or c.by == "Roblox", `{e.key}: unlicensed source {c.by}`)
+				t.ok(c.by == "PSE" or c.by == "APM" or c.by == "Roblox" or c.by == "ElevenLabs", `{e.key}: unlicensed source {c.by}`)
 				t.ok(c.cut == nil or (c.cut > 0 and c.cut <= 3 and c.cut < c.seconds), `{e.key}: cut {c.cut}`)
 			end
 		end

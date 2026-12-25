@@ -295,7 +295,7 @@ function LobbyDirectory._uid(self: Directory, p: any): string
 end
 
 -- This hub's open lobbies a join of `kind` may take that still take joins,
--- soonest first (its own kind first on a tie).
+-- its own kind first, then the soonest.
 function LobbyDirectory._openOf(self: Directory, kind: string, now: number): { PublicLobbies.Lobby }
 	local out = {}
 	local kinds = PublicLobbies.takesFrom(kind)
@@ -305,10 +305,10 @@ function LobbyDirectory._openOf(self: Directory, kind: string, now: number): { P
 		end
 	end
 	table.sort(out, function(a, b)
-		if a.starts ~= b.starts then
-			return a.starts < b.starts
+		if (a.kind == kind) ~= (b.kind == kind) then
+			return a.kind == kind
 		end
-		return a.kind == kind and b.kind ~= kind
+		return a.starts < b.starts
 	end)
 	return out
 end

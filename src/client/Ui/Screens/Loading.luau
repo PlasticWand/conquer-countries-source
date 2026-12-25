@@ -1,81 +1,111 @@
 --!strict
--- The loading cover for a match (docs/design/rofront-ui-pass.md, instant
--- map), in the dossier look (2026-10-27): the dark desk, the map's name on a
--- torn paper strip, a hazard-yellow progress bar in a dark slot, and a tip
--- typed on a note. Full screen over the map while the renderer paints the
--- whole map (firstPaint = "full"); removed on the renderer's onReady, so the
--- first frame the player sees has terrain, territories, borders and names.
+-- The cover while a map loads (the mock-up "Loading", Bruno 2026-12-24): a
+-- comic page, the little country (the game's face; Bruno, 2026-12-25) running,
+-- the map's name, how far it is and a tip.
 
-local Dossier = require(script.Parent.Parent.Dossier)
+local RunService = game:GetService("RunService")
+
+local Comic = require(script.Parent.Parent.Comic)
 local Kit = require(script.Parent.Parent.Kit)
-local Theme = require(script.Parent.Parent.Theme)
 
-local C = Theme.color
+local at, px = Comic.at, Comic.px
 
 local Loading = {}
 Loading.__index = Loading
 
-local TIP_SIZE, TIP_MIN = 20, 12
-
 local TIPS = {
-	"Tip: the attack bar sets the share of your troops each click sends.",
-	"Tip: right-click any land for the action menu.",
-	"Tip: cities raise your troop limit; ports and factories earn gold.",
-	"Tip: a Defense Post makes attacks on nearby land slow and costly.",
-	"Tip: allies can't attack each other. Breaking an alliance makes you a traitor.",
+	"Tip: the round buttons set how many troops you send",
+	"Tip: cities make your army bigger",
+	"Tip: ports and factories earn gold",
+	"Tip: forts make your land hard to take",
+	"Tip: allies can't attack each other",
+	"Tip: beat small neighbours before big ones",
 }
 
+-- The screen a cover was built for: a phone counts as one only once its size is
+-- known (a cover made before that came out double size; Bruno, 2026-12-24).
+local function shape(): string
+	local W, H = Comic.screen()
+	return `{Comic.unit()}|{math.floor(W + 0.5)}|{math.floor(H + 0.5)}`
+end
+
 function Loading.new(host: Frame)
-	local frame = Kit.new("Frame", { Name = "Loading", BackgroundColor3 = C.desk, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), ZIndex = 40, Visible = false, Parent = host })
-	-- Swallow clicks so nothing under the cover reacts.
-	Kit.new("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 40, AutoButtonColor = false, Parent = frame })
-	local box = Kit.new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(820, 360), ZIndex = 41, Parent = frame })
-	local strip = Dossier.sheet("ImageLabel", "header_paper", "tex_paper", C.sheet, { Name = "Title", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0), Size = UDim2.fromOffset(820, 150), ZIndex = 41, Parent = box })
-	Dossier.art("star_stamp", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -80, 0.5, 0), Size = UDim2.fromOffset(100, 100), ImageTransparency = 0.72, Rotation = -10, ZIndex = 41, Parent = strip })
-	local title = Dossier.stencil({ Text = "", TextSize = 66, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -10), ZIndex = 41, Parent = strip })
-	-- (10 higher than at first, off the strip's torn edge: Bruno, 2026-11-11.)
-	local sub = Dossier.typed({ Text = "Preparing the map", TextColor3 = C.inkBlack, TextSize = 22, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 1, -40), ZIndex = 41, Parent = strip })
-	-- The progress bar: a dark slot with a hazard-yellow fill.
-	local track = Kit.new("Frame", { BackgroundColor3 = Color3.fromHex("#2E2F24"), BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 186), Size = UDim2.fromOffset(640, 30), ZIndex = 41, Parent = box })
-	Kit.corner(4).Parent = track
-	Kit.stroke(Color3.fromHex("#14150F"), 2, 0).Parent = track
-	local fill = Kit.new("Frame", { BackgroundColor3 = C.hazard, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), ZIndex = 42, Parent = track })
-	Kit.corner(4).Parent = fill
-	local note = Dossier.surface("ImageLabel", "tex_paper", C.sheet, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 250), Size = UDim2.fromOffset(760, 64), Rotation = -0.6, ZIndex = 41, Parent = box })
-	Kit.stroke(C.sheetLine, 1.5, 0).Parent = note
-	-- One line, inside the note's edges: a long tip types smaller (Bruno,
-	-- 2026-11-11: long ones ran under the note's sides).
-	local tip = Dossier.typed({ Text = "", TextColor3 = C.inkBlack, TextSize = TIP_SIZE, TextWrapped = false, AutomaticSize = Enum.AutomaticSize.None, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0), Size = UDim2.new(1, -48, 1, 0), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 41, Parent = note })
-	local function fit()
-		local size = TIP_SIZE
-		tip.TextSize = size
-		while size > TIP_MIN and tip.AbsoluteSize.X > 0 and tip.TextBounds.X > tip.AbsoluteSize.X do
-			size -= 1
-			tip.TextSize = size
-		end
-	end
-	-- (Again once the font has loaded or the screen's size changes.)
-	tip:GetPropertyChangedSignal("Text"):Connect(fit)
-	tip:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-	tip:GetPropertyChangedSignal("TextBounds"):Connect(function()
-		if tip.TextBounds.X > tip.AbsoluteSize.X and tip.TextSize > TIP_MIN then
-			fit()
+	local self = setmetatable({ host = host, name = "", fraction = 0, shownAt = 0 } :: any, Loading)
+	self:_build()
+	-- (the screen can still change under it: a phone turning, the size setting)
+	local conn = (Kit.root :: any).Changed.Event:Connect(function()
+		if self.frame.Visible then
+			self:_fit()
 		end
 	end)
-	Dossier.typed({ Text = "Fork of OpenFront  ·  © OpenFront and Contributors", TextSize = 16, TextColor3 = C.sheetLine, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -16), ZIndex = 41, Parent = frame })
-	return setmetatable({ frame = frame, title = title, sub = sub, fill = fill, tip = tip, shownAt = 0 }, Loading)
+	host.Destroying:Connect(function()
+		conn:Disconnect()
+	end)
+	return self
+end
+
+function Loading._build(self: any)
+	local host = self.host
+	self.builtFor = shape()
+	local frame = Kit.new("Frame", { Name = "Loading", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 40, Visible = false, Parent = host })
+	-- Swallow clicks so nothing under the cover reacts.
+	Kit.new("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), AutoButtonColor = false, Parent = frame })
+	Comic.page(frame, 1)
+	local W = Comic.screen()
+	local box = Kit.new("Frame", { Name = "Box", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = at(math.min(600, W - 40), 380), ZIndex = 2, Parent = frame })
+	local runner = Comic.pic("mate_run", { Name = "Mate", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0, px(206)), Size = at(196, 196), Parent = box })
+	local card = Comic.card("Frame", "paper", { Name = "Card", Position = at(0, 220), Size = UDim2.new(1, 0, 0, px(142)), Parent = box }, 7)
+	local title = Comic.title({ Name = "Title", Text = "", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, px(32)), ZIndex = 4, Parent = card }, 40)
+	local _, setBar = Comic.bar({ Position = at(22, 62), Size = UDim2.new(1, -px(44), 0, px(28)), ZIndex = 4, Parent = card }, Comic.RED)
+	local tip = Comic.small({ Name = "Tip", Text = "", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, px(114)), ZIndex = 4, Parent = card }, 17)
+	Comic.small({ Text = "Fork of OpenFront  ·  © OpenFront and Contributors", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -px(10)), ZIndex = 3, Parent = frame }, 12)
+	-- Fetched ahead, so that it is there the moment the cover comes up.
+	task.spawn(function()
+		pcall(function()
+			game:GetService("ContentProvider"):PreloadAsync({ runner })
+		end)
+	end)
+	-- It hops along while the cover is up.
+	local home = runner.Position
+	local conn = RunService.Heartbeat:Connect(function()
+		if frame.Visible then
+			local t = os.clock()
+			runner.Position = home - UDim2.fromOffset(0, px(14) * math.abs(math.sin(t * 7)))
+			runner.Rotation = 4 * math.sin(t * 7)
+		end
+	end)
+	frame.Destroying:Connect(function()
+		conn:Disconnect()
+	end)
+	self.frame, self.title, self.setBar, self.tip = frame, title, setBar, tip
+end
+
+-- Builds it again for the screen it is on now, saying what it said.
+function Loading._fit(self: any)
+	if self.builtFor == shape() then
+		return
+	end
+	local shown, tip = self.frame.Visible, self.tip.Text
+	self.frame:Destroy()
+	self:_build()
+	self.title.Text, self.tip.Text = self.name, tip
+	self.setBar(self.fraction)
+	self.frame.Visible = shown
 end
 
 function Loading.show(self: any, mapName: string)
-	self.title.Text = string.upper(mapName)
-	self.fill.Size = UDim2.fromScale(0, 1)
+	self:_fit()
+	self.name, self.fraction = string.upper(mapName), 0
+	self.title.Text = self.name
+	self.setBar(0)
 	self.tip.Text = TIPS[math.random(1, #TIPS)]
 	self.frame.Visible = true
 	self.shownAt = os.clock()
 end
 
 function Loading.setProgress(self: any, fraction: number)
-	self.fill.Size = UDim2.fromScale(math.clamp(fraction, 0, 1), 1)
+	self.fraction = fraction
+	self.setBar(fraction)
 end
 
 function Loading.hide(self: any)

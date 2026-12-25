@@ -33,6 +33,8 @@ local BuildPreviewController = require(script.Parent.Map.OpenFront.BuildPreviewC
 local Loading = require(script.Parent.Ui.Screens.Loading)
 local MenuController = require(script.Parent.Ui.MenuController)
 local OfActions = require(script.Parent.Ui.OpenFront.OfActions)
+local ExtrasOverlay = require(script.Parent.Ui.OpenFront.ExtrasOverlay)
+local DoctrineCards = require(script.Parent.Ui.OpenFront.DoctrineCards)
 local OfHud = require(script.Parent.Ui.OpenFront.OfHud)
 local TutorialController = require(script.Parent.Ui.OpenFront.TutorialController)
 local Audio = require(script.Parent.Ui.OpenFront.Audio)
@@ -222,8 +224,8 @@ function OpenFrontClient.start()
 	local BOOST_REASON: { [string]: string } = {
 		wait = "Not yet: that boost is recharging.",
 		nothing = "Nothing of yours is reloading.",
-		late = "Too late in the match to start again.",
-		used = "You've already started again this match.",
+		late = "Too late in the match to revive.",
+		used = "You've already been revived this match.",
 		tile = "Pick free land to start on.",
 		dead = "You need land for that.",
 	}
@@ -236,7 +238,7 @@ function OpenFrontClient.start()
 			if r.ok and r.pick then
 				respawnPick = true
 				if hud then
-					hud:notify("Tap free land to start again.", "info")
+					hud:notify("You're back! Tap free land to start on.", "info")
 				end
 				return
 			end
@@ -269,7 +271,7 @@ function OpenFrontClient.start()
 					if type(again) == "table" and again.ok and again.pick then
 						respawnPick = true
 						if hud then
-							hud:notify("Tap free land to start again.", "info")
+							hud:notify("You're back! Tap free land to start on.", "info")
 						end
 					end
 				end
@@ -427,7 +429,9 @@ function OpenFrontClient.start()
 			local p = state.players[id]
 			-- A human's territory skin (Store/Skins) as the renderer's pattern mask.
 			local pattern = if p.skin then Skins.mask(p.skin) else nil
-			table.insert(out, { id = p.id, smallID = p.smallID, playerType = p.type, team = p.team, pattern = pattern })
+			-- PROTOTYPE: the night's zombies are always toxic green.
+			local cosmetics = if p.id == "zombies0" then { color = { color = "#7ED321" } } else nil
+			table.insert(out, { id = p.id, smallID = p.smallID, playerType = p.type, team = p.team, pattern = pattern, cosmetics = cosmetics })
 		end
 		return out
 	end
@@ -439,6 +443,7 @@ function OpenFrontClient.start()
 		-- The cover stays until the whole map is painted (instant map).
 		local entry = MapCatalog.get((state.mapFolder or state.mapName) :: string)
 		loading:show(if entry then entry.name else tostring(state.mapName))
+		local loadingFrom = os.clock()
 		-- A public match found while in the menu.
 		if menuShown and state.gameConfig.gameType ~= "Singleplayer" then
 			audio:play("menu.lobby")
@@ -459,6 +464,9 @@ function OpenFrontClient.start()
 			end
 		end)
 		cancelReady = renderer:onReady(function()
+			-- (how long the map took: Analytics.loaded)
+			local touch = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
+			menu:_funnel({ op = "loaded", seconds = os.clock() - loadingFrom, device = if GuiService:IsTenFootInterface() then "console" elseif not touch then "computer" elseif root.compact then "phone" else "tablet" })
 			if renderer == current then
 				stopLoading()
 			end
@@ -648,6 +656,7 @@ function OpenFrontClient.start()
 		-- prompt for the 25 R$ product, then again once it's granted. The
 		-- server sends a fresh snapshot with the nation as yours.
 		takeover = function()
+			menu:_funnel({ op = "shopPrompted", product = "takeover" })
 			task.spawn(function()
 				local r = Query:InvokeServer({ kind = "takeover" })
 				if type(r) ~= "table" or r.reason ~= "needPurchase" or Products.takeover == nil then
@@ -682,7 +691,15 @@ function OpenFrontClient.start()
 		-- The result card's stars for an ad: the server shows Roblox's rewarded
 		-- video; when it completes Roblox grants the stars like a purchase
 		-- (the menu's Granted handler opens it).
+		-- An offer in the match came up (the Store funnel's "match" visit).
+		offered = function()
+			menu:_funnel({ op = "shopOpened", where = "match" })
+		end,
+		adShown = function()
+			menu:_funnel({ op = "adOffer" })
+		end,
 		watchAd = function()
+			menu:_funnel({ op = "adOffer", tapped = true })
 			task.spawn(function()
 				local shop = remotes:FindFirstChild("Shop") :: RemoteFunction?
 				if shop then
@@ -884,7 +901,11 @@ function OpenFrontClient.start()
 	-- whether the match is showing, and the death and win cards already shown.
 	local builtCompact: boolean? = nil
 	local builtWidth = 0
+	local occluderAt, occluderSig, occluderFor = 0, "", nil :: any
 	local function buildHud()
+		-- The next layout must publish fresh exclusions even at unchanged map size.
+		occluderAt, occluderFor = -math.huge, nil
+		hudPanelRects = {}
 		local old = hud
 		local keep = if old then { inMatch = old.inMatch, ratio = old.ratio, shownDeath = old.shownDeath, shownWin = old.shownWin } else nil
 		-- Layout replacement cancels intent, including late preview replies and
@@ -1094,7 +1115,6 @@ function OpenFrontClient.start()
 	-- panels inside a see-through holder (notes, offers, the top-right column,
 	-- the wheel), plus Roblox's own buttons at the top left. Sent when they
 	-- change, ten times a second at most.
-	local occluderAt, occluderSig, occluderFor = 0, "", nil :: any
 	game:GetService("RunService").Heartbeat:Connect(function()
 		local now = os.clock()
 		if now - occluderAt < 0.1 or renderer == nil or hud == nil then
@@ -1161,6 +1181,57 @@ function OpenFrontClient.start()
 			renderer:setLabelOccluders(rects)
 		end
 	end)
+	-- PROTOTYPE (2026-12-24): the wonders and the night, when the match has them.
+	ExtrasOverlay.new(player:WaitForChild("PlayerGui"), {
+		state = state,
+		hud = function(): any
+			return hud
+		end,
+		renderer = function()
+			return renderer
+		end,
+		visible = function(): boolean
+			return not menuShown
+		end,
+		phone = function(): boolean
+			return hud ~= nil and hud.isPhone == true
+		end,
+		busy = function(): boolean
+			return root.modal:FindFirstChild("Doctrines") ~= nil or (hud ~= nil and hud.expandNote.Visible)
+		end,
+		tip = function(): GuiObject?
+			local card = root.match:FindFirstChild("TutorialCard")
+			return if card and card:IsA("GuiObject") and card.Visible then card else nil
+		end,
+		order = function(id: string, defend: boolean)
+			Intent:FireServer({ type = "wonder", id = id, defend = defend })
+		end,
+		sound = function(key: string)
+			audio:play(key)
+		end,
+	})
+	-- The doctrine cards (Bruno, 2026-12-24): pick 1 of 3.
+	DoctrineCards.new(root, state, {
+		visible = function(): boolean
+			return not menuShown and renderer ~= nil and renderer:isReady() and hud ~= nil and not hud.result:visible()
+		end,
+		choose = function(offer: number, pick: number?, swap: boolean?)
+			Intent:FireServer({ type = "doctrine", offer = offer, pick = pick, swap = swap })
+		end,
+		-- (a solo match waits for the pick)
+		solo = function(): boolean
+			return state.gameConfig ~= nil and state.gameConfig.gameType == "Singleplayer"
+		end,
+		-- An open action wheel would sit under the cards.
+		dealt = function()
+			if actionsUi then
+				actionsUi:closeMenu()
+			end
+		end,
+		sound = function(key: string)
+			audio:play(key)
+		end,
+	})
 	remotes:WaitForChild("Snapshot").OnClientEvent:Connect(function(snap)
 		-- A snapshot of the match on screen (a Takeover) rebinds in place:
 		-- no new map, no loading cover (ClientState.Rebound below).

@@ -88,47 +88,47 @@ Theme.color = {
 	rarityEpic = hex("#B05CFF"),
 	rarityLegendary = hex("#FFB534"),
 
-	-- 2026-10-26 dossier main menu (Bruno's concept, docs/design/dossier-ui):
-	-- manila folders on an olive board, typed paper, red stamps, hazard yellow.
-	manila = hex("#D9C79C"),
-	manilaDark = hex("#C2AC7B"),
-	manilaLine = hex("#9C8656"),
-	sheet = hex("#F2ECDD"), -- typed paper and pinned notes
-	sheetLine = hex("#CFC3A6"),
-	board = hex("#8E8C6E"),
-	boardDark = hex("#6F6D53"),
-	desk = hex("#1E2019"),
-	inkBlack = hex("#1F1D19"),
-	inkFaded = hex("#5E5748"),
-	stamp = hex("#B8322A"),
-	hazard = hex("#E9BE2A"),
-	tape = hex("#EFE6C6"),
-	mapFrame = hex("#2C3333"),
+	-- The names of the 2026-10-26 dossier screens, in Comic War's colours
+	-- (Bruno, 2026-12-24): white paper, black ink, red, yellow.
+	manila = hex("#FFFDF2"),
+	manilaDark = hex("#FFE01B"),
+	manilaLine = hex("#111111"),
+	sheet = hex("#FFFFFF"),
+	sheetLine = hex("#111111"),
+	board = hex("#FFE01B"),
+	boardDark = hex("#FFC400"),
+	desk = hex("#0A3F86"), -- behind a window
+	inkBlack = hex("#111111"),
+	inkFaded = hex("#4A483F"),
+	stamp = hex("#F2261E"),
+	hazard = hex("#FFE01B"),
+	tape = hex("#FFFFFF"),
+	mapFrame = hex("#111111"),
 }
 
 Theme.font = {
 	-- Condensed caps for numbers, labels and buttons.
-	label = Font.new("rbxasset://fonts/families/Oswald.json", Enum.FontWeight.Regular),
-	labelBold = Font.new("rbxasset://fonts/families/Oswald.json", Enum.FontWeight.Bold),
-	labelSemibold = Font.new("rbxasset://fonts/families/Oswald.json", Enum.FontWeight.SemiBold),
+	-- (Comic War, 2026-12-24: Bangers for all of them.)
+	label = Font.new("rbxasset://fonts/families/Bangers.json", Enum.FontWeight.Regular),
+	labelBold = Font.new("rbxasset://fonts/families/Bangers.json", Enum.FontWeight.Regular),
+	labelSemibold = Font.new("rbxasset://fonts/families/Bangers.json", Enum.FontWeight.Regular),
 	-- Running text.
-	body = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Regular),
-	bodySemibold = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.SemiBold),
-	bodyBold = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Bold),
+	body = Font.new("rbxasset://fonts/families/Nunito.json", Enum.FontWeight.Bold),
+	bodySemibold = Font.new("rbxasset://fonts/families/Nunito.json", Enum.FontWeight.ExtraBold),
+	bodyBold = Font.new("rbxasset://fonts/families/Nunito.json", Enum.FontWeight.ExtraBold),
 	-- Kept for map-style titles (results, nation names in cards).
-	display = Font.new("rbxasset://fonts/families/Oswald.json", Enum.FontWeight.Bold),
+	display = Font.new("rbxasset://fonts/families/Bangers.json", Enum.FontWeight.Regular),
 	-- 2026-10-24 pass: wide caps for titles and buttons, Builder Sans for the rest.
-	head = Font.new("rbxasset://fonts/families/BuilderExtended.json", Enum.FontWeight.Bold),
-	headHeavy = Font.new("rbxasset://fonts/families/BuilderExtended.json", Enum.FontWeight.ExtraBold),
-	headSemi = Font.new("rbxasset://fonts/families/BuilderExtended.json", Enum.FontWeight.SemiBold),
-	ui = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Medium),
-	uiSemi = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.SemiBold),
-	uiBold = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Bold),
-	uiHeavy = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.ExtraBold),
-	-- 2026-10-26 dossier: heavy condensed caps (Roblox ships no stencil face)
-	-- and a typewriter for labels on paper.
-	stencil = Font.new("rbxasset://fonts/families/Oswald.json", Enum.FontWeight.Bold),
-	typewriter = Font.new("rbxasset://fonts/families/SpecialElite.json"),
+	head = Font.new("rbxasset://fonts/families/Bangers.json", Enum.FontWeight.Regular),
+	headHeavy = Font.new("rbxasset://fonts/families/Bangers.json", Enum.FontWeight.Regular),
+	headSemi = Font.new("rbxasset://fonts/families/Bangers.json", Enum.FontWeight.Regular),
+	ui = Font.new("rbxasset://fonts/families/Nunito.json", Enum.FontWeight.Medium),
+	uiSemi = Font.new("rbxasset://fonts/families/Nunito.json", Enum.FontWeight.SemiBold),
+	uiBold = Font.new("rbxasset://fonts/families/Nunito.json", Enum.FontWeight.Bold),
+	uiHeavy = Font.new("rbxasset://fonts/families/Nunito.json", Enum.FontWeight.ExtraBold),
+	-- The dossier screens' two: big words, and small print.
+	stencil = Font.new("rbxasset://fonts/families/Bangers.json", Enum.FontWeight.Regular),
+	typewriter = Font.new("rbxasset://fonts/families/Nunito.json", Enum.FontWeight.ExtraBold),
 }
 
 -- The 2026-10-24 screens are laid out on a 1920x1080 canvas, scaled

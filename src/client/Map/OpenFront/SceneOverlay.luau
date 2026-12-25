@@ -142,7 +142,7 @@ function Overlay.new(renderer: any): any
 		trails = Trails.new(renderer.core.width,renderer.core.height)}, Overlay) :: any
 	self.effects = Effects.new(renderer, renderer.root,64)
 	self.titles=Titles.new(); self.cosmeticOverrides={}; self.blastStyles={}
-	for _,f in {self.effects.spawn,self.effects.fx,self.effects.text,self.effects.falloutLayer} do
+	for _,f in {self.effects.spawn,self.effects.fx,self.effects.text,self.effects.falloutLayer,self.effects.cloudLayer} do
 		f.Size=UDim2.fromOffset(renderer.core.width*64,renderer.core.height*64)
 		local scale=Instance.new("UIScale"); scale.Parent=f
 		table.insert(worldTransforms,{frame=f,scale=scale})
@@ -501,7 +501,10 @@ local function drawUnit(self: any, id: number, unit: any, fraction: number, pose
 			else
 				while #view.parts<4 do table.insert(view.parts,image(view.root,self.content,`Band{#view.parts}`,5+#view.parts)) end
 				view.parts[1].ImageContent=self.content
-				for band=0,3 do spritePart(view.parts[band+1],v.column*13,band*13,13,13,colors[band+1]) end
+				for band=0,3 do
+					local x,y,w,h=Atlas.unitRect(v.column,band)
+					spritePart(view.parts[band+1],x,y,w,h,colors[band+1])
+				end
 				view.composed=false
 			end
 			for _,part in view.parts do part.Rotation=0; part.ResampleMode=Enum.ResamplerMode.Pixelated end
@@ -1248,7 +1251,11 @@ function Overlay.layoutLabels(self:any)
 	self.titles:reset(true)
 	local c=self.renderer.camera
 	local obstacles=self.renderer.labelOccluders or {}
-	if #obstacles==0 and not self.hadLabelOccluders and #self.titles.players==0 then self.titles:finish();return end
+	if #obstacles==0 and not self.hadLabelOccluders and #self.titles.players==0 then
+		self.titles:finish()
+		if self.extras then self.extras:labelsChanged() end
+		return
+	end
 	self.hadLabelOccluders=#obstacles>0
 	local bounds={x=c.left+6,y=c.top+6,w=math.max(0,c.viewportWidth-12),h=math.max(0,c.viewportHeight-12)}
 	for id,view in self.nameViews do
@@ -1272,6 +1279,7 @@ function Overlay.layoutLabels(self:any)
 		view.labelDx,view.labelDy=dx,dy
 	end
 	self.titles:draw(self)
+	if self.extras then self.extras:labelsChanged() end
 end
 
 local function placeBuildCost(self:any)
@@ -2004,6 +2012,9 @@ function Overlay.unitUpdates(self: any, updates: {any}, removed: {number})
 	self.artillery:updates(updates,removed,os.clock())
 	local headings={}
 	for _, u in updates do
+		if self.extras and u.active==false and not self.effects.state.dead[u.id] then
+			self.extras:shipLost(u,os.clock())
+		end
 		if not self.knownUnits[u.id] then self.knownUnits[u.id]=true; table.insert(self.unitOrder,u.id) end
 		if u.type=='Warship' and u.active==false then
 			local view=self.unitViews[u.id]
@@ -2131,6 +2142,7 @@ function Overlay.setAffiliations(self: any, friendly: {[number]: boolean}, clust
 	self.samsDirty,self.statusDirty=true,true
 end
 function Overlay.setRenderConfig(self:any,config:any)
+	if self.effects.comic then self.effects.comic:configure(config) end
 	self.renderConfig=config; self.unitsDirty,self.statusDirty,self.unitCameraDirty=true,true,true
 	self.defense:setUnits(self.units,config:defensePostRange())
 end
@@ -2225,6 +2237,7 @@ function Overlay.setCamera(self: any)
 	-- before card observers run. Symbol, ranges and aim inherit world transforms.
 	Overlay.layoutLabels(self)
 	placeBuildCost(self)
+	if self.extras then self.extras:step(os.clock(),true) end
 	local lod=c.scale<=Defaults.structure.dotsZoomThreshold
 	if self.unitLod~=lod then
 		self.lodRemaining=#self.unitOrder;self.lodCursor=0;self.unitLod=lod
@@ -2403,6 +2416,7 @@ function Overlay.step(self: any)
 	end
 	Overlay.layoutLabels(self)
 	placeBuildCost(self)
+	if self.extras then self.extras:step(os.clock(),false) end
 	local iconStarted = self.profiler:begin()
 	self.nameStatus:step(os.clock())
 	self.feel:step(os.clock())
@@ -2454,6 +2468,8 @@ function Overlay.metrics(self: any): {[string]: number}
 		nameVisits=self.nameVisits or 0,nameStatusDraws=self.nameStatusDraws or 0,
 		trajectorySegments = #self.trajectories, atlasPixelBytes = Atlas.width * Atlas.height * 4,
 		trailTiles = trailTiles, fxSprites = #self.effects.state.sprites, fxShockwaves = #self.effects.state.shockwaves,
+		comicVisible=self.effects.comicVisible or 0, comicMerged=if self.effects.comic then self.effects.comic.merged else 0,
+		comicCulled=if self.effects.comic then self.effects.comic.culled else 0,
 		bonusPopups = #self.effects.state.popups, fxAtlasPixelBytes = if self.effects.atlas then 540*306*4 else 0,
 		statusAtlasPixelBytes = if self.nameStatus.atlas then 640*448*4 else 0,
 		statusImages = self.nameStatus.images}
@@ -2461,6 +2477,7 @@ end
 function Overlay.destroy(self: any)
 	if self.destroyed then return end
 	self.destroyed = true
+	if self.extras then self.extras:destroy(); self.extras=nil end
 	self.titles:destroy();table.clear(self.cosmeticOverrides);table.clear(self.blastStyles)
 	self.sabotageReach:destroy()
 	self.feel:destroy()

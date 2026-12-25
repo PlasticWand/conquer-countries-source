@@ -1,4 +1,5 @@
-"""The full Lune suite, one process per spec file, several at a time.
+"""The full Lune suite, one process per spec file (the slow ones in parts),
+several at a time, slowest first.
 
     python scripts/test_parallel.py [workers] [name part ...]
 
@@ -17,6 +18,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LUNE = Path.home() / ".luau-tools" / "lune.exe"
 MIN_FREE_MB = 900
+# Slow specs whose cases don't depend on each other: how many parts each runs in.
+PARTS = {"OfNations": 12, "OfAttackScenarios": 4, "OfStructures": 3, "OfBoosts": 3, "OfRunner": 2}
+SLOW = ["OfNations", "OfHumanProtection", "OfNationsSmoke", "OfAttackScenarios", "OfReplicationWire", "OfStructures", "OfBoosts", "OfRunner"]
 
 
 class Mem(ctypes.Structure):
@@ -37,6 +41,8 @@ def main():
     specs = sorted(p.name[: -len(".spec.luau")] for p in (ROOT / "tests").glob("*.spec.luau"))
     if args:
         specs = [s for s in specs if any(a.lower() in s.lower() for a in args)]
+    specs.sort(key=lambda s: (SLOW.index(s) if s in SLOW else len(SLOW), s))
+    specs = [p for s in specs for p in ([f"{s}:{i + 1}/{PARTS[s]}" for i in reversed(range(PARTS[s]))] if s in PARTS else [s])]
     results = {}
     running = {}
     lock = threading.Lock()
@@ -81,7 +87,7 @@ def main():
                 broken.append(spec)
     slow = sorted(specs, key=lambda s: -results[s][2])[:8]
     print("slowest: " + ", ".join(f"{s} {results[s][2]:.0f}s" for s in slow))
-    print(f"{passed} passed, {failed} failed, {len(broken)} specs crashed, {len(specs)} specs, {time.time() - start:.0f}s")
+    print(f"{passed} passed, {failed} failed, {len(broken)} specs crashed, {len(specs)} runs, {time.time() - start:.0f}s")
     sys.exit(1 if failed or broken else 0)
 
 

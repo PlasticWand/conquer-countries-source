@@ -299,6 +299,16 @@ end
 local function newMatch(public: boolean, folderName: string, gameConfig: { [string]: any }): Match
 	nextMatchId += 1
 	local id = `{game.JobId ~= "" and string.sub(game.JobId, 1, 8) or "studio"}-{nextMatchId}-{os.time()}`
+	-- Doctrine cards, wonders and nights in every match, solo and public (Bruno,
+	-- 2026-12-24 and 25). In the tutorial's they wait until its steps are over
+	-- (Runner.openExtras). In Studio, ServerStorage's ConquestClassic attribute
+	-- leaves wonders and nights out for a plain match.
+	gameConfig.doctrines = true
+	if not (RunService:IsStudio() and ServerStorage:GetAttribute("ConquestClassic") == true) then
+		gameConfig.wonders = true
+		gameConfig.nights = true
+	end
+	gameConfig.extrasLater = if gameConfig.tutorial then true else nil
 	local folder = publishMap(folderName)
 	local runner = Runner.new({
 		gameID = id,
@@ -381,6 +391,14 @@ local function payStars(match: Match, player: Player)
 		}
 	end
 	Analytics.matchFinished(player, match.matchesBefore[player] or 1, minutes, placement, match.id, sawResult, left)
+	if sawResult and match.runner.gameConfig.tutorial then
+		Analytics.firstMatch(player, match.id, 5)
+	end
+	do
+		local x = g :: any
+		local cards = if x.doctrineExec then x.doctrineExec:viewOf(me) else nil
+		Analytics.extras(player, if cards then cards.picks else {}, if x.wondersExec then (me :: any).wondersTaken or 0 else nil, if x.nightsSeen then x.nightsSeen else nil, if won then "won" elseif sawResult then "lost" else "left")
+	end
 	Store.matchEnded(player, {
 		won = won,
 		placement = table.find(ranked, me) or #ranked,
@@ -446,6 +464,9 @@ local function startMatch(match: Match)
 		match.matchesBefore[player] = before
 		match.logged[player] = {}
 		Analytics.matchStarted(player, before, match.id)
+		if match.runner.gameConfig.tutorial then
+			Analytics.firstMatch(player, match.id, 1)
+		end
 	end
 	for player in match.members do
 		remotes.Snapshot:FireClient(player, match.replicator:snapshot(keyOf(player)))
@@ -976,6 +997,22 @@ local function stepMatch(match: Match)
 				Analytics.spawned(player, match.matchesBefore[player] or 1, match.id)
 			end
 		end
+		-- (the first match: did they stay for its night and its card?)
+		if logged and match.runner.gameConfig.tutorial then
+			local x = game :: any
+			if not logged.night and x.extras and x.extras.night and x.extras.night.phase == "night" then
+				logged.night = true
+				Analytics.firstMatch(player, match.id, 3)
+			end
+			if not logged.card and x.doctrineExec then
+				local p = game:playerByClientID(keyOf(player))
+				local cards = if p then x.doctrineExec:viewOf(p) else nil
+				if cards and #cards.picks > 0 then
+					logged.card = true
+					Analytics.firstMatch(player, match.id, 4)
+				end
+			end
+		end
 	end
 	-- Spectators get the public part only (no one's private diplomacy).
 	local watched = if next(match.spectators) ~= nil then match.replicator:forViewer(public, nil, nil) else nil
@@ -1203,7 +1240,7 @@ local function onHeartbeat(dt: number)
 		end
 		if match.filmHold then
 			match.accum = 0 -- (Studio filming: frozen between shots)
-		elseif match.endedAt == nil and match.runner:isPaused() then
+		elseif match.endedAt == nil and (match.runner:isPaused() or match.runner:isChoosing()) then
 			match.accum = 0
 			-- Turns stop while paused; the unpause intent restarts them.
 		elseif match.endedAt == nil and match.replicator == nil then
@@ -1229,6 +1266,11 @@ local function onHeartbeat(dt: number)
 					-- results delay.
 					warn(`OpenFront: match {match.id} stopped: {err}`)
 					match.endedAt = os.clock()
+					break
+				end
+				-- (cards just dealt in a solo match: no catching up past them)
+				if match.runner:isChoosing() then
+					match.accum = 0
 					break
 				end
 			end
@@ -1368,6 +1410,7 @@ local function onStart(player: Player, request: any)
 		local m = matchOf[player]
 		local kind = if m ~= nil and m.public then m.kind else nil
 		leaveMatch(player)
+		Analytics.again(player)
 		remotes.Status:FireClient(player, { phase = "menu" })
 		if host or serverRole == WaitingRoom.ROLE_SOLO then
 			sendToHub({ player }, kind)
@@ -1525,6 +1568,16 @@ local function startLobbies()
 		teleport = teleports,
 		config = function(kind: string): { [string]: any }
 			local cfg = playlist:gameConfig(if kind == PublicLobbies.KIND_TEAM then "team" else "ffa", if kind == PublicLobbies.KIND_WORLD then "World" else nil)
+			-- World has its own lobby, the menu's PLAY: the free-for-all row
+			-- shows another map (two WORLDs looked like a bug; Bruno, 2026-12-25).
+			if kind == PublicLobbies.KIND_FFA and worldAvailable then
+				for _ = 1, 5 do
+					if cfg.gameMap ~= "World" then
+						break
+					end
+					cfg = playlist:gameConfig("ffa")
+				end
+			end
 			if kind == PublicLobbies.KIND_BLITZ then
 				-- OpenFront's max timer (WinCheckExecution): the most land wins then.
 				cfg.maxTimerValue = PublicLobbies.BLITZ_MINUTES
@@ -1770,13 +1823,17 @@ function OpenFrontServer.start()
 			Analytics.tutorialStep(player, (match :: Match).id, n, name, msg.passed == true)
 			if n == #Tutorial.FUNNEL then
 				Store.payTutorial(player, Tutorial.STARS)
-				Store.setTutorial(player, "done")
+				Store.setTutorial(player, "done");
+				(match :: Match).runner:openExtras()
+				Analytics.firstMatch(player, (match :: Match).id, 2)
 			end
 		elseif msg.op == "skip" and inTutorial and type(msg.n) == "number" then
 			Analytics.tutorialSkipped(player, math.floor(msg.n))
 			Store.setTutorial(player, "skipped")
 			if match then
 				match.runner:releaseAiHold()
+				match.runner:openExtras()
+				Analytics.firstMatch(player, match.id, 2)
 			end
 		elseif msg.op == "left" and inTutorial then
 			Store.setTutorial(player, "left")
@@ -1809,6 +1866,64 @@ function OpenFrontServer.start()
 		probe.OnInvoke = function(code: string?, amount: number?)
 			-- Invoke("profile", seconds): where the first match's server
 			-- ticks go (sim step, name placement, replication), in ms.
+			-- PROTOTYPE: Invoke("night") jumps to the next sunset or sunrise;
+			-- Invoke("wonders", n) hauls n wonders to the first human.
+			-- Invoke("rival") sends a rival's convoy past the first human's home.
+			-- Invoke("finale") puts enough wonders at the first human's home.
+			if code == "night" or code == "wonders" or code == "finale" or code == "rival" then
+				local match = everyMatch()[1]
+				local g = match and match.runner.game
+				if g == nil or g.extras == nil then
+					return "no wonders or nights in this match"
+				end
+				for _, e in g.execs do
+					if code == "night" and e.changeAt then
+						e.changeAt = g:ticks() + 1
+					elseif code == "rival" and e._haul then
+						local me, thief = nil, nil
+						for _, p in g:players() do
+							if p:type() == "HUMAN" then
+								me = me or p
+							elseif p:type() == "NATION" and (me == nil or not p:isFriendly(me)) and (thief == nil or p:numTilesOwned() > thief:numTilesOwned()) then
+								thief = p
+							end
+						end
+						local home = me and me:spawnTile()
+						if me and home and thief then
+							for _, w in g.extras.wonders do
+								if w.holder ~= me:id() then
+									e:_place(w, home)
+									e:_haul(w, thief)
+									break
+								end
+							end
+						end
+					elseif code == "finale" and e._haul then
+						for _, p in g:players() do
+							local home = p:spawnTile()
+							if p:type() == "HUMAN" and home and g:owner(home) == p then
+								for i = 1, g.extras.need do
+									local w = g.extras.wonders[i]
+									w.holder, w.holderSmall, w.path, w.guard, w.near, w.returnAt = p:id(), p:smallID(), nil, 0, {}, nil
+									e:_place(w, home)
+								end
+								g.extras.version += 1
+								break
+							end
+						end
+					elseif code == "wonders" and e._haul then
+						for _, p in g:players() do
+							if p:type() == "HUMAN" then
+								for i = 1, math.min(amount or 1, #g.extras.wonders) do
+									e:_haul(g.extras.wonders[i], p)
+								end
+								break
+							end
+						end
+					end
+				end
+				return "ok"
+			end
 			if code == "profile" and type(amount) == "number" then
 				local match = everyMatch()[1]
 				if match == nil or match.replicator == nil then

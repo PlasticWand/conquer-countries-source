@@ -18,7 +18,9 @@ local function frame(self:any,parent:any,name:string):any
 	return f
 end
 function Overlay.new(scene:any,native:any,specs:any?):any
-	return setmetatable({scene=scene,native=native,state=State.new(scene.renderer.core.width,specs),
+	local state=State.new(scene.renderer.core.width,specs)
+	state.comic=scene.effects and scene.effects.comic
+	return setmetatable({scene=scene,native=native,state=state,
 		shells={},marks={},ids={},planeIds={},cursor=0,destroyed=false},Overlay)
 end
 local function root(self:any)

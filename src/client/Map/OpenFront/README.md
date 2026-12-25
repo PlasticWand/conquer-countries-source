@@ -1,5 +1,69 @@
 # Renderer ports — v0.35.2
 
+## Comic battle effects, 2026-12-24
+
+Bruno approved painted effects only. `RenderPolicy.comicFx` selects the effect
+path at scene creation. Switch it off and start a new match for the previous
+sprites, rings and artillery marks. The default pure `FxState` still uses the
+source path. Both paths use the existing fallout mask and terrain pipeline.
+
+- `ComicFx` sizes the five bomb sheets from the match config and strikes from
+  the shared strike spec. The square frame is the damage diameter divided by
+  0.9. Its ground point sits at the centre of the confirmed tile. The minimum
+  frame is 28 px for bombs and 14 px for hits. Only Iron Road tints a cloud.
+- `ArtilleryState` handles firing and strike records. Snapshot projectiles
+  cannot launch. A new SAM firing tick on an existing same-level launcher
+  gives its real origin even when the missile has already moved. Warship and
+  coastal flashes use the confirmed source and first direction of travel.
+- The moving pass below names owns the pooled images. Touch allows 20 bursts
+  and 12 loops, desktop 40 and 24. Larger central effects win under pressure.
+  MIRV impacts within eight tiles and less than 100 ms share a cloud. Check
+  `comicVisible`, `comicMerged` and `comicCulled` in renderer metrics. The last
+  counter counts incoming effects rejected at capacity. Offscreen events
+  are skipped. No extra missile trail particles.
+- Preload runs asynchronously under first paint. Each unavailable sheet uses
+  the existing OpenFront atlas. The old procedural muzzle and strike marks
+  use the hit sprite as their loading fallback. No new editable images.
+  Smoke and flame loop for 15 seconds on confirmed fallout or three seconds
+  at a destroyed Defense Post. Rebound keeps ongoing public world effects.
+- `OpenFrontComicFx` exercises the enabled path. The original effect harness
+  defaults to the rollback path for source fixtures. Check native texture
+  delivery, cloud coverage at both zoom limits, label order, sink direction,
+  simultaneous blasts, frame time and texture memory on a weak phone.
+
+## Wonders and night presentation, 2026-12-24
+
+Bruno asked for a calm match and the existing map style. `EditableRenderer.attachState`
+binds the decoded extras board at attach, Snapshot, Rebound and TickApplied.
+Classic matches allocate no extras layers. A winner or renderer teardown removes
+both layers. Snapshot and Takeover clear motion, capture and impact history.
+Existing shared and server rules, roster colours, raster jobs and uploads are unchanged.
+
+- `NightLooks` sits in the base viewport at Z1, above terrain and below spawn,
+  unit, name, selection and effect passes. Studio N cycles themed fog, fog with
+  lights and lights alone. The day preview lasts eight seconds. The moon, edge
+  gradients and owned-tile lights are stationary. There is no whole-map wash.
+- `ExtrasMapOverlay` draws painted badges at Z6 in the moving group. Projection
+  uses tile centres and the same absolute pixels as the HUD and final nation ink.
+  It subtracts the viewport origin once. Camera callbacks reuse existing slots.
+  Normal scene steps add at most two badges and two lights. No extra RenderStepped
+  connection or EditableImage belongs to the map overlay.
+- `ExtrasLayout` tries nearby positions, drops a slip before dropping its badge
+  and slides pointers along an edge. Phone limits are 16 badges and two pointers.
+  Desktop limits are 24 and three. Pointers count toward the badge cap. A crowded
+  board considers the twelve wonders and newest 96 things, favouring convoys the
+  viewer can act on and imminent meteors. Older unclaimed gold may be omitted.
+- A holder change gets one short punch. Meteor-to-gold transitions and confirmed
+  transport/trade losses within eight tiles of the previous kraken position use
+  the existing shockwave pool. The wire has no killer field. The neutral ripple
+  indicates a nearby ship loss and cannot establish attribution. Warships keep
+  their existing sinking animation.
+
+`tests/OpenFrontExtrasMap.spec.luau` exercises placement, pooling, camera and HUD
+changes, both GUI modes, state resets, the three looks and screen UI with a Lune
+property shim. Check picture loading, actual font bounds, pointer crowding, fog
+strength, touch passthrough and weak-phone frame time separately in play.
+
 ## Operation Iron Road match cosmetics, 2026-11-23
 
 Bruno approved the match cosmetics earned by the Campaign Pass. Contract

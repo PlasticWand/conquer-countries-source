@@ -30,6 +30,7 @@
 
 local ArsenalUnits = require(script.Parent.ArsenalUnits)
 local Config = require(script.Parent.Config)
+local Extras = require(script.Parent.Extras)
 local LauncherExecution = require(script.Parent.Executions.LauncherExecution)
 local GameTypes = require(script.Parent.GameTypes)
 
@@ -58,7 +59,7 @@ export type Replicator = typeof(setmetatable(
 		lastNames: { [number]: { x: number, y: number, size: number } },
 		activePlans: { [number]: any },
 		packedPlans: { [any]: any },
-		viewers: { [string]: { costs: string?, arsenal: string?, diplomacy: string? } },
+		viewers: { [string]: { costs: string?, doctrine: string?, arsenal: string?, diplomacy: string? } },
 		lastPhase: string,
 		lastDeployDeadline: number?,
 		lastWinner: any,
@@ -621,6 +622,16 @@ local function arsenalSignature(a: { [string]: any }?): string
 	return `{table.concat(parts)}|{a.reinforceReadyAt}|{a.paraReadyAt}|{a.sabotageReadyAt}|{a.fieldWorksReadyAt}|{if t then t.smallID else ""}|{if t then t.name else ""}`
 end
 
+-- The viewer's own doctrine cards (DoctrineExecution): private.
+local function doctrineFor(player: any): { [string]: any }?
+	local exec = player.mg.doctrineExec
+	return if exec then exec:viewOf(player) else nil
+end
+
+local function doctrineSignature(d: { [string]: any }?): string
+	return if d then `{d.n}|{if d.offer then table.concat(d.offer, ",") else ""}|{d.endsAt}|{d.swaps}|{table.concat(d.picks, ",")}` else ""
+end
+
 local function diplomacySignature(d: { [string]: any }): string
 	local parts = {}
 	for _, a in d.alliances do
@@ -828,8 +839,10 @@ function Replicator.snapshot(self: Replicator, clientID: string?): { [string]: a
 		diplomacy = if viewer then diplomacyFor(viewer) else nil,
 		costs = if viewer then costsFor(viewer) else nil,
 		arsenal = if viewer then arsenalFor(viewer) else nil,
+		doctrine = if viewer then doctrineFor(viewer) else nil,
 		relations = relations,
 		names = encodeNames(nameAnchors(game, self.runner)),
+		extras = if (game :: any).extras then Extras.wire((game :: any).extras) else nil,
 	}
 end
 
@@ -1030,6 +1043,18 @@ function Replicator.collect(self: Replicator): { [string]: any }
 		self.lastDeployDeadline = deadline
 		delta.deployDeadline = deadline
 	end
+	-- Wonders and nights (Extras.luau): whole when something changed, only the
+	-- places when convoys, raiders or krakens just moved on.
+	local extras = (game :: any).extras
+	if extras then
+		local me = self :: any
+		if extras.version ~= me.lastExtras then
+			delta.extras = Extras.wire(extras)
+		elseif extras.moved ~= me.lastMoved then
+			delta.extrasMoves = Extras.moves(extras)
+		end
+		me.lastExtras, me.lastMoved = extras.version, extras.moved
+	end
 	-- Land without fallout: the leaderboard's share denominator (StatsColumns).
 	local landTotal = game:totalLandTiles()
 	if landTotal ~= self.lastLandTotal then
@@ -1159,6 +1184,12 @@ function Replicator.forViewer(self: Replicator, public: { [string]: any }, clien
 		if sent.arsenal ~= asig then
 			sent.arsenal = asig
 			out.arsenal = arsenal
+		end
+		local doctrine = doctrineFor(viewer)
+		local dcsig = doctrineSignature(doctrine)
+		if sent.doctrine ~= dcsig then
+			sent.doctrine = dcsig
+			out.doctrine = doctrine
 		end
 		if messages then
 			local mine = {}

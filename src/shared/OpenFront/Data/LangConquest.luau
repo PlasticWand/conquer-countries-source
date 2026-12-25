@@ -33,7 +33,7 @@ return {
 	},
 	build_menu = {
 		desc = {
-			mega_nuke = "Twice an Atom Bomb's blast radius",
+			mega_nuke = "The biggest blast in the game",
 			scattershot = "An Atom Bomb that drops 4 to 6 warheads around its target",
 			artillery = "Shells enemy land within 45 tiles by itself, every 4 to 7 seconds",
 			airfield = "Launches Air Strikes up to 156 tiles away; rearms in 30 seconds",
