@@ -222,6 +222,7 @@ UiAssets.comic = {
 	bg_menu_1 = "rbxassetid://136760639540420",
 	bg_menu_2 = "rbxassetid://76094518380769",
 	bg_menu_3 = "rbxassetid://81835820365300",
+	back = "rbxassetid://115805792372263", -- the back arrow (art/comic/back/back_3.png)
 	bg_menu_4 = "rbxassetid://110118338989510",
 	book = "rbxassetid://137903166822702",
 	burst = "rbxassetid://71923922517385",

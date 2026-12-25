@@ -735,10 +735,10 @@ function OfHud._phone(self: any, match: Frame)
 	-- whoever leads, and the goal is gold text without a panel.
 	-- Every part has a fixed width, so the shares changing every tick never
 	-- resize the plaque (a varying width made placeRace rescale it each tick).
-	local RACE_W, RACE_H = 620, 42
+	local RACE_W, RACE_H = 544, 42
 	local race = HudStyle.panel("Frame", { Name = "Race", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 68), Size = UDim2.fromOffset(RACE_W, RACE_H), Parent = match }, 12)
 	local raceScale = Kit.new("UIScale", { Scale = PHONE_HUD, Parent = race })
-	Kit.padding(0, 18).Parent = race
+	Kit.padding(0, 12).Parent = race
 	Kit.list(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center).Parent = race
 	self.top = race -- _refreshPhase hides it while you pick a spawn
 	local function share(text: string, width: number, color: Color3, order: number): TextLabel
@@ -748,7 +748,7 @@ function OfHud._phone(self: any, match: Frame)
 	Kit.stroke(HudStyle.EDGE, 2, 0).Parent = self.mySwatch
 	Kit.corner(2).Parent = self.mySwatch
 	self.myShare = share("You 0%", 112, INK, 2)
-	local raceTrack = Kit.new("Frame", { Name = "Track", BackgroundColor3 = INSET, BorderSizePixel = 0, Size = UDim2.fromOffset(170, 14), LayoutOrder = 3, Parent = race })
+	local raceTrack = Kit.new("Frame", { Name = "Track", BackgroundColor3 = INSET, BorderSizePixel = 0, Size = UDim2.fromOffset(130, 14), LayoutOrder = 3, Parent = race })
 	Kit.corner(4).Parent = raceTrack
 	Kit.stroke(HudStyle.EDGE, 1.5, 0).Parent = raceTrack
 	self.leaderFill = Kit.new("Frame", { BackgroundColor3 = C.sheetLine, BackgroundTransparency = 0.45, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = raceTrack })
@@ -767,8 +767,9 @@ function OfHud._phone(self: any, match: Frame)
 	self.goalText = share("GOAL 80%", 88, GOLD_INK, 7)
 	race.Visible = false
 	-- On the icons' row between them and the rank pill when it fits there at
-	-- a readable size (at least RACE_MIN), else under the icons at PHONE_HUD.
+	-- a readable size (at least RACE_MIN), else under the icons.
 	local RACE_MIN = 0.7
+	local COLUMN_W = 400 -- the leaderboard, the widest panel under the pill
 	local iconsList = self.icons:FindFirstChildOfClass("UIListLayout") :: UIListLayout
 	local function placeRace()
 		local s = root.scale.Scale
@@ -787,14 +788,21 @@ function OfHud._phone(self: any, match: Frame)
 			race.Position = UDim2.fromOffset(((leftPx + rightPx) / 2 - ox) / s, y)
 			raceBottom = y + RACE_H * scale
 		else
-			-- A gap under the icons, centred between Roblox's own buttons and
-			-- the rank pill so it clears both (Bruno, 2026-11-25).
-			raceScale.Scale = PHONE_HUD
+			-- A gap under the icons, between Roblox's own buttons and the whole
+			-- column under the rank pill: the night panel, ATTACKS and the open
+			-- leaderboard (Bruno, 2026-12-25). It keeps clear of the widest of
+			-- them all the time, so it never jumps when an attack starts.
 			local robloxRight = GuiService.TopbarInset.Min.X
 			local fromPx = if robloxRight > 0 then robloxRight else self.icons.AbsolutePosition.X
+			local columnPx = pill.AbsolutePosition.X + pill.AbsoluteSize.X - COLUMN_W * PHONE_TOP * s
+			local toPx = math.min(rightPx, columnPx) - 8 * s
+			scale = math.clamp((toPx - fromPx) / s / RACE_W, 0.55, PHONE_HUD)
+			raceScale.Scale = scale
 			local y = 32 + 44 * iconScale
-			race.Position = UDim2.fromOffset(((fromPx + rightPx) / 2 - ox) / s, y)
-			raceBottom = y + RACE_H * PHONE_HUD
+			-- (too little room even so: over Roblox's side, never the column)
+			local middle = math.min((fromPx + toPx) / 2, toPx - RACE_W * scale * s / 2)
+			race.Position = UDim2.fromOffset((middle - ox) / s, y)
+			raceBottom = y + RACE_H * scale
 		end
 		-- EXPAND NOW sits under the race bar.
 		self.expandNote.Position = UDim2.new(0.5, 0, 0, math.round(raceBottom + 12))
@@ -1522,7 +1530,7 @@ function OfHud._refreshAttacks(self: any)
 			if cancel then
 				local x = Kit.new("TextButton", { Text = "", AutoButtonColor = false, BackgroundColor3 = W.red, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0), Size = UDim2.fromOffset(36, 32), Parent = frame })
 				Kit.corner(8).Parent = x
-				Kit.glyph("retreat", { ImageColor3 = C.sheet, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(18, 18), Parent = x })
+				Comic.pic("back", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(28, 28), Parent = x })
 				x.Activated:Connect(function()
 					Dossier.thud()
 					cancel()

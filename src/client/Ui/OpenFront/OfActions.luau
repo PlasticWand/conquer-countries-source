@@ -34,6 +34,7 @@ local Lang = require(OF.Lang)
 
 local Dossier = require(script.Parent.Parent.Dossier)
 local HudStyle = require(script.Parent.Parent.HudStyle)
+local Comic = require(script.Parent.Parent.Comic)
 local Kit = require(script.Parent.Parent.Kit)
 local Theme = require(script.Parent.Parent.Theme)
 
@@ -791,9 +792,12 @@ function OfActions._buildSlots(self: any)
 		local w = math.min(width, math.floor((rowWidth - 4 * n) / (n + 1)))
 		local back = Kit.new("ImageButton", { Name = "ArsenalBack", AutoButtonColor = false, BackgroundColor3 = HudStyle.GOLD_TOP, BorderSizePixel = 0, Size = UDim2.fromOffset(w, 104), LayoutOrder = 30, Visible = false, Parent = bar }) :: any
 		back:SetAttribute("keepDrawer", true)
-		Kit.corner(4).Parent = back
-		Kit.glyph("chevronRight", { Name = "Icon", ImageColor3 = T.hazard, Rotation = 180, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 24), Size = UDim2.fromOffset(46, 46), Parent = back })
-		Kit.label({ Name = "Cost", Text = "BACK", FontFace = Theme.font.stencil, TextSize = 15, TextColor3 = T.hazard, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Parent = back })
+		Kit.corner(10).Parent = back
+		local edge = Kit.stroke(T.hazard, 3, 0)
+		pickStroke(edge, false)
+		edge.Parent = back
+		Comic.pic("back", { Name = "Icon", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 18), Size = UDim2.fromOffset(50, 50), Parent = back })
+		Kit.label({ Name = "Cost", Text = "BACK", FontFace = Theme.font.stencil, TextSize = 18, TextColor3 = HudStyle.BROWN, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Parent = back })
 		back.Activated:Connect(function()
 			Dossier.thud()
 			self:_toggleArsenal(false)
@@ -2443,14 +2447,9 @@ function OfActions._showMenu(self: any, menu: any, stack: { { title: string?, it
 	if root then
 		Kit.glyph("close", { ImageColor3 = T.sheet, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(26, 26), ZIndex = 6, Parent = centre })
 	else
-		-- ← with BACK under it (Bruno, 2026-10-29), drawn from bars: the atlas
-		-- has no left arrow.
-		local arrow = Kit.new("Frame", { Name = "Arrow", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -7), Size = UDim2.fromOffset(26, 18), ZIndex = 6, Parent = centre })
-		Kit.new("Frame", { BackgroundColor3 = T.sheet, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), Size = UDim2.fromOffset(22, 4), ZIndex = 6, Parent = arrow })
-		for _, turn in { -45, 45 } do
-			Kit.new("Frame", { BackgroundColor3 = T.sheet, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 1, 0.5, if turn < 0 then -4 else 4), Size = UDim2.fromOffset(12, 4), Rotation = turn, ZIndex = 6, Parent = arrow })
-		end
-		stencil({ Text = "BACK", TextSize = 13, TextColor3 = T.sheet, AutomaticSize = Enum.AutomaticSize.None, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 5), Size = UDim2.fromOffset(50, 14), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 6, Parent = centre })
+		-- The drawn arrow (Bruno, 2026-12-25) with BACK under it (2026-10-29).
+		Comic.pic("back", { Name = "Arrow", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -8), Size = UDim2.fromOffset(34, 34), ZIndex = 6, Parent = centre })
+		stencil({ Text = "BACK", TextSize = 13, TextColor3 = T.sheet, AutomaticSize = Enum.AutomaticSize.None, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 9), Size = UDim2.fromOffset(50, 14), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 6, Parent = centre })
 	end
 	Dossier.clicky(centre, 1.08)
 	centre.Activated:Connect(function()

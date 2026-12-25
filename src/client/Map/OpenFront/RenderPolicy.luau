@@ -4,6 +4,7 @@
 return {
 	-- A/B switches: restart the match after changing these.
 	comicFx = true,
+	comicBuildings = true, -- Bruno, 2026-12-25: BuildingArt, once its sheet has loaded (needs comicFx's preload)
 	comicTouchClouds = 20,
 	comicDesktopClouds = 40,
 	comicTouchPuffs = 12,

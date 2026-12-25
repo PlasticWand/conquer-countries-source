@@ -136,7 +136,7 @@ return function(t)
 		local r=env.Renderer.new(env.instance('Frame'),buffer.create(4096),64,64,{autoStep=false,coasts=false,firstPaint='full'})
 		r:attachState(state)
 		local effects=r.scene.effects;local c=effects.comic
-		t.eq(#env.preloaded,14);t.eq(r.ready,false)
+		t.eq(#env.preloaded,15);t.eq(r.ready,false) -- 14 effects and the buildings
 		for _=1,300 do r:step(1e9,1e9);if r:isReady() then break end end
 		t.ok(r:isReady());t.ok(effects.cloudLayer.ZIndex<r.scene.layers.Names.ZIndex)
 		local total=#env.images

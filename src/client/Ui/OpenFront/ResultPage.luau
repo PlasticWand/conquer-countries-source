@@ -110,6 +110,9 @@ function ResultPage._build(self: any)
 
 	-- The offers (setOffer), side by side.
 	self.offerBox = { x = x, y = 294, w = w, h = 48 }
+	-- Unseen copies of their words, never scaled, to measure (_fitOffers).
+	local meter = Kit.new("Frame", { Name = "Meter", BackgroundTransparency = 1, Size = at(100, 10), ZIndex = 0, Parent = page })
+	self.meter = meter
 	for _, spec in { { "takeover", "crown", "leaf", actions.takeover }, { "respawn", "respawn", "plum", actions.respawn }, { "crate", "gift", "plum", actions.locker }, { "goal", "crate_open", "sky", actions.shop }, { "double", "star", "plum", actions.shop } } :: { { any } } do
 		local b = Comic.plate(spec[3], 48, { Name = spec[1], Visible = false, ZIndex = 3, Size = at(w, 48), Parent = page }, function()
 			self:stay()
@@ -126,12 +129,18 @@ function ResultPage._build(self: any)
 		local line = Comic.small({ Name = "Line", Text = "", TextColor3 = Color3.new(1, 1, 1), Visible = false, LayoutOrder = 2, Parent = words }, 13)
 		local robux = Kit.new("ImageLabel", { Name = "Robux", BackgroundTransparency = 1, Image = UiAssets.robux, Size = at(20, 20), Visible = false, LayoutOrder = 3, Parent = row })
 		local price = Comic.title({ Name = "Price", Text = "", TextColor3 = Color3.new(1, 1, 1), Visible = false, LayoutOrder = 4, Parent = row }, 21)
-		self.offers[spec[1]] = { root = b.root, size = size, row = row, label = label, line = line, robux = robux, price = price, on = false, want = 1 }
+		self.offers[spec[1]] = { root = b.root, size = size, label = label, line = line, robux = robux, price = price, on = false, want = 1 }
 		local one = self.offers[spec[1]]
-		for _, part in { b.root, words, robux, price } :: { any } do
-			part:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-				self:_fitOffer(one)
+		one.copies = {}
+		for key, from in { label = label, line = line, price = price } :: { [string]: TextLabel } do
+			local copy = Kit.label({ Name = spec[1] .. key, Text = "", FontFace = from.FontFace, TextSize = from.TextSize, TextTransparency = 1, Parent = meter })
+			from:GetPropertyChangedSignal("Text"):Connect(function()
+				copy.Text = from.Text
 			end)
+			copy:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+				self:_fitOffers()
+			end)
+			one.copies[key] = copy
 		end
 	end
 
@@ -195,6 +204,7 @@ end
 function ResultPage.show(self: any, keep: string, auto: boolean)
 	self:_fit()
 	self.root.Visible = true
+	self:_fitOffers()
 	self.keepText.Text = `<u>{keep}</u>`
 	local offered = self.offers.takeover.on or self.offers.respawn.on
 	self.autoAt = if auto and os.clock() - self.inputAt < PRESENT_S then os.clock() + (if offered then ResultPage.AUTO_OFFER_S else ResultPage.AUTO_S) else nil
@@ -281,27 +291,41 @@ function ResultPage.setOffer(self: any, name: string, text: string?, price: { ro
 	self:_layOffers()
 end
 
--- The words, picture and price as big as wanted, or as fits between the
--- plate's leaning ends (they ran out of it on a phone; Bruno, 2026-12-24).
-function ResultPage._fitOffer(self: any, one: any)
-	if one.tall == nil or one.root.AbsoluteSize.Y <= 0 then
+-- The words, pictures and prices of the offers shown, all at one size: as big
+-- as wanted, or as fits between the leaning ends of every plate (Bruno,
+-- 2026-12-25). Measured on the unscaled copies: measuring the scaled words
+-- changed the scale, which changed the words again, without end (they
+-- flickered).
+function ResultPage._fitOffers(self: any)
+	local k = self.meter.AbsoluteSize.X / self.meter.Size.X.Offset
+	if k <= 0 then
 		return
 	end
-	-- All measured on the screen: on a phone the page itself is scaled.
-	local plate = one.root.AbsoluteSize
-	local unit = plate.Y / one.tall
-	local room = plate.X - plate.Y * 0.28 - 14 * unit
-	local now, wide, parts = one.size.Scale, 0, 0
-	for _, part in one.row:GetChildren() do
-		if part:IsA("GuiObject") and part.Visible then
-			wide += part.AbsoluteSize.X / now
-			parts += 1
+	local scale = math.huge
+	for _, one in self.offers do
+		if not one.root.Visible or one.copies == nil then
+			continue
 		end
+		local function wide(key: string): number
+			return one.copies[key].AbsoluteSize.X / k
+		end
+		local gap = px(7)
+		local need = px(34) + gap + math.max(wide("label"), if one.line.Visible then wide("line") else 0)
+		if one.robux.Visible then
+			need += gap + px(20)
+		end
+		if one.price.Visible then
+			need += gap + wide("price")
+		end
+		local plate = one.root.Size
+		local room = plate.X.Offset - plate.Y.Offset * 0.28 - px(14)
+		-- (a little spare: letters don't shrink evenly)
+		scale = math.min(scale, one.want, room / need * 0.97)
 	end
-	wide += math.max(0, parts - 1) * 7 * unit
-	local scale = if wide > 0 then math.min(one.want, room / wide) else one.want
-	if math.abs(scale - now) > 0.01 then
-		one.size.Scale = scale
+	for _, one in self.offers do
+		if one.root.Visible then
+			one.size.Scale = scale
+		end
 	end
 end
 
@@ -331,9 +355,9 @@ function ResultPage._layOffers(self: any)
 		local w = (box.w - (#shown - 1) * 12) / #shown
 		one.root.Size = at(w, h)
 		one.root.Position = at(box.x + (i - 1) * (w + 12), box.y + box.h - h)
-		one.want, one.tall = (if not tall then 1 elseif #shown == 1 then 1.6 else 1.15), h
-		self:_fitOffer(one)
+		one.want = if not tall then 1 elseif #shown == 1 then 1.6 else 1.15
 	end
+	self:_fitOffers()
 end
 
 function ResultPage.reset(self: any)

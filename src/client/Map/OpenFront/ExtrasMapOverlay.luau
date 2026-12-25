@@ -1,9 +1,12 @@
 --!strict
 -- Confirmed extras only. SceneOverlay owns camera timing and the two GUI passes.
+-- Every badge is pinned to its tile in a layer that moves and scales as one
+-- with the map, as the structures' does, and keeps its own view while it is in
+-- sight (Bruno, 2026-12-25: they hopped around names and swapped pictures as
+-- the map moved). They lie over the names.
 local Layout = require(script.Parent.ExtrasLayout)
 local Night = require(script.Parent.NightLooks)
 local Camera = require(script.Parent.CameraTransform)
-local Placement = require(script.Parent.LabelPlacement)
 local Format = require(game:GetService("ReplicatedStorage").Shared.OpenFront.Format)
 local Ui = script.Parent.Parent.Parent.Ui
 local Art = require(Ui.UiAssets).comic
@@ -18,6 +21,13 @@ local RING: {[string]: Color3}={meteor=hex("#FF6A1F"),gold=hex("#FFC21A"),kraken
 local GREEN=hex("#8CFF4A")
 local MAX_THINGS=96 -- newest first, including the current night's threats ahead of old unclaimed gold
 local MAX_WONDERS=12
+-- In sight at once, besides yours and the ones to act on (few on a phone:
+-- Bruno, 2026-12-24). Each kind has its own room, so nothing that comes into
+-- sight pushes another away.
+local CAP={phone={wonder=6,threat=4,gold=2},desktop={wonder=12,threat=8,gold=4}}
+-- Smaller from far away: full size from FULL_ZOOM pixels a tile, FAR_SIZE at FAR_ZOOM.
+local FULL_ZOOM,FAR_ZOOM,FAR_SIZE=4,.4,.65
+local MARGIN=48 -- pixels past the screen's edge, where badges come and go unseen
 
 local function badge(parent: Frame): any
 	local root=Instance.new("Frame")
@@ -39,31 +49,45 @@ local function badge(parent: Frame): any
 	arrow.BackgroundTransparency,arrow.AnchorPoint,arrow.Size=1,Vector2.new(.5,.5),UDim2.fromOffset(20,20)
 	arrow.FontFace,arrow.Text,arrow.TextSize,arrow.TextColor3=Fonts.stencil,"▲",18,GOLD
 	arrow.TextStrokeTransparency,arrow.TextStrokeColor3,arrow.Parent=0,INK,root
+	local grow=Instance.new("UIScale")
+	grow.Parent=root
 	root.Parent=parent
-	return {root=root,icon=icon,ring=ring,tag=tag,arrow=arrow}
+	return {root=root,icon=icon,ring=ring,tag=tag,arrow=arrow,grow=grow}
 end
 
 function Extras.new(scene: any, state: any): any
 	local r=scene.renderer
 	local layer=Instance.new("Frame")
-	layer.Name,layer.BackgroundTransparency,layer.Size,layer.ZIndex="ExtrasBadges",1,UDim2.fromScale(1,1),6
-	layer.Parent=r.guiLayers:parent("Telegraphs")
-	local self=setmetatable({scene=scene,state=state,layer=layer,night=Night.new(r.root),
-		layout=Layout.new(function() return badge(layer) end), tracks={},names={},items={},candidates={},krakens={},dirty=true},Extras)
-	scene.labelLayoutDirty=true
-	return self
+	layer.Name,layer.BackgroundTransparency,layer.Size,layer.ZIndex="ExtrasPointers",1,UDim2.fromScale(1,1),9
+	local pins=Instance.new("Frame")
+	pins.Name,pins.BackgroundTransparency,pins.ZIndex="ExtrasBadges",1,9
+	local pinScale=Instance.new("UIScale")
+	pinScale.Parent=pins
+	pins.Parent=r.guiLayers:parent("Names")
+	layer.Parent=r.guiLayers:parent("Names")
+	return setmetatable({scene=scene,state=state,layer=layer,pins=pins,pinScale=pinScale,night=Night.new(r.root),
+		layout=Layout.new(function() return badge(layer) end), tracks={},items={},candidates={},spare={},krakens={},dirty=true},Extras)
+end
+
+local function release(self: any, track: any)
+	local v=track.view
+	if v then
+		track.view=nil
+		v.root.Visible=false
+		table.insert(self.spare,v)
+	end
 end
 
 function Extras.reset(self: any)
 	self.layout:reset()
+	for _,track in self.tracks do release(self,track) end
 	self.night:reset()
 	table.clear(self.tracks)
 	table.clear(self.items)
 	table.clear(self.candidates)
-	table.clear(self.names)
 	table.clear(self.krakens)
 	self.board,self.gameID,self.you=nil,self.state.gameID,self.state.you
-	self.dirty,self.scene.labelLayoutDirty=true,true
+	self.dirty=true
 	self.scene.effects.state:clearExtras()
 end
 
@@ -73,48 +97,14 @@ function Extras.destroy(self: any)
 	self:reset()
 	self.layout:destroy()
 	self.night.root:Destroy()
+	self.pins:Destroy()
 	self.layer:Destroy()
+	table.clear(self.spare)
 	self.state,self.scene=nil,nil
 end
 
 function Extras.cycleNight(self: any): string
 	return self.night:cycle(os.clock())
-end
-
--- Reuse the existing label layout invalidation. Read final shifted bounds,
--- including title/status ink. Beyond 128 names group nearby exclusions
--- conservatively, leaving the rest of a dense overview available.
-function Extras.labelsChanged(self: any)
-	local scene=self.scene
-	self.dirty=true
-	table.clear(self.names)
-	local c=scene.renderer.camera
-	local bounds={x=c.left,y=c.top,w=c.viewportWidth,h=c.viewportHeight}
-	if not scene.layers.Names.Visible then return end
-	local groups: {[number]:Placement.Rect}={}
-	for id,v in scene.nameViews do
-		if v.root.Visible then
-			local rect=scene:nameScreenRect(id)
-			if rect and Placement.intersects(rect,bounds) then
-				if #self.names<128 then
-					table.insert(self.names,rect)
-					continue
-				end
-				local col=math.clamp(math.floor((rect.x+rect.w/2-c.left)*12/bounds.w),0,11)
-				local row=math.clamp(math.floor((rect.y+rect.h/2-c.top)*8/bounds.h),0,7)
-				local key=row*12+col
-				local group=groups[key]
-				if group then
-					local x,y=math.min(group.x,rect.x),math.min(group.y,rect.y)
-					group.w,group.h=math.max(group.x+group.w,rect.x+rect.w)-x,math.max(group.y+group.h,rect.y+rect.h)-y
-					group.x,group.y=x,y
-				else
-					groups[key]=rect
-					table.insert(self.names,rect)
-				end
-			end
-		end
-	end
 end
 
 local function position(track: any, now: number): (number,number)
@@ -168,12 +158,16 @@ function Extras.sync(self: any, now: number)
 		if not w.moving then
 			local tile=w.y*state.width+w.x
 			homes[tile]=(homes[tile] or 0)+1
+			self.items[#self.items].slot=homes[tile]
 		end
 	end
 	self.homes=homes
 	for i=#board.things,math.max(1,#board.things-MAX_THINGS+1),-1 do
 		local row=board.things[i]
 		if ICON[row.kind] then record(self,nextTracks,row,false,now) end
+	end
+	for key,track in self.tracks do
+		if not nextTracks[key] then release(self,track) end
 	end
 	self.tracks=nextTracks
 end
@@ -192,10 +186,9 @@ function Extras.shipLost(self: any, unit: any, now: number)
 	end
 end
 
-local function draw(self: any, t: any, c: Camera.View)
+-- A badge's own looks, the same pinned or as a pointer.
+local function paint(self: any, v: any, t: any, tagged: boolean)
 	local row,kind=t.row,t.kind
-	local v=self.layout:place(t.sx,t.sy,t.size,t.width,t.chase)
-	if not v then return end
 	local owner=if kind=="wonder" then row.holder else row.owner
 	local color=if owner and owner~=0 then self.scene.renderer:playerColor(owner) else nil
 	local icon=if kind=="wonder" then row.id else ICON[kind]
@@ -208,28 +201,79 @@ local function draw(self: any, t: any, c: Camera.View)
 	local fill=if kind=="zombie" then GREEN else CREAM
 	if v.root.BackgroundColor3~=fill then v.root.BackgroundColor3=fill end
 	local size=UDim2.fromOffset(t.size,t.size)
-	local pos=UDim2.fromOffset(math.round(v.x-c.left),math.round(v.y-c.top))
-	if v.root.Position~=pos then v.root.Position=pos end
 	if v.root.Size~=size then v.root.Size=size end
-	if v.tag.Visible~=v.tagVisible then v.tag.Visible=v.tagVisible end
-	if v.tagVisible then
+	if v.tag.Visible~=tagged then v.tag.Visible=tagged end
+	if tagged then
 		if v.tag.Text~=t.text then v.tag.Text=t.text end
-		local extent=UDim2.fromOffset(t.width,19)
+		local extent=UDim2.fromOffset(math.max(28,#t.text*9+12),19)
 		if v.tag.Size~=extent then v.tag.Size=extent end
 	end
-	if v.arrow.Visible~=(v.angle~=nil) then v.arrow.Visible=v.angle~=nil end
-	if v.angle then
-		local distance=math.ceil(t.size/2)+15
-		v.arrow.Position=UDim2.new(.5,math.cos(v.angle)*distance,.5,math.sin(v.angle)*distance)
-		v.arrow.Rotation=math.deg(v.angle)+90
+end
+
+local function pin(self: any, t: any, zoomed: number)
+	local v=t.view
+	paint(self,v,t,t.text~="")
+	local core=self.scene.renderer.core
+	-- (several at one home stand side by side, three to a row, always in the
+	-- same places)
+	local dx,dy=0,0
+	local row=t.row
+	local count=if t.kind=="wonder" and not row.moving then self.homes[row.y*core.width+row.x] or 1 else 1
+	if count>1 then
+		local at,apart=t.slot-1,t.size+7
+		local line=at//3
+		dx=math.round((at%3-(math.min(3,count-line*3)-1)/2)*apart)
+		dy=math.round((line-((count-1)//3)/2)*apart)
 	end
+	local pos=UDim2.new((t.px+.5)/core.width,dx,(t.py+.5)/core.height,dy)
+	if v.root.Position~=pos then v.root.Position=pos end
+	-- (one to act on keeps its size from far away)
+	local grow=(if t.relevant then 1/zoomed else 1)*(1+t.pop)
+	if v.grow.Scale~=grow then v.grow.Scale=grow end
+	local z=10-t.priority
+	if v.root.ZIndex~=z then v.root.ZIndex=z end
+	if v.arrow.Visible then v.arrow.Visible=false end
 	if not v.root.Visible then v.root.Visible=true end
 end
 
+local function point(self: any, t: any, c: Camera.View): boolean
+	local v=self.layout:place(t.sx,t.sy,t.size)
+	if not v then return false end
+	paint(self,v,t,false)
+	local pos=UDim2.fromOffset(math.round(v.x-c.left),math.round(v.y-c.top))
+	if v.root.Position~=pos then v.root.Position=pos end
+	local distance=math.ceil(t.size/2)+15
+	v.arrow.Position=UDim2.new(.5,math.cos(v.angle)*distance,.5,math.sin(v.angle)*distance)
+	v.arrow.Rotation=math.deg(v.angle)+90
+	if not v.arrow.Visible then v.arrow.Visible=true end
+	if not v.root.Visible then v.root.Visible=true end
+	return true
+end
+
+-- Yours and the ones to act on, then those already in sight (so moving the
+-- map never swaps one for another), then by kind and nearness to you.
 local function earlier(a: any,b: any): boolean
+	local first,second=a.priority<=2,b.priority<=2
+	if first~=second then return first end
+	if not first and (a.view~=nil)~=(b.view~=nil) then return a.view~=nil end
 	if a.priority~=b.priority then return a.priority<b.priority end
 	if a.dist~=b.dist then return a.dist<b.dist end
 	return a.index<b.index
+end
+
+-- The pinned layer goes where the map goes, exactly.
+local function moveLayer(self: any, c: Camera.View): number
+	local core=self.scene.renderer.core
+	local far=math.log(math.max(c.scale,1e-3)/FAR_ZOOM)/math.log(FULL_ZOOM/FAR_ZOOM)
+	local zoomed=FAR_SIZE+(1-FAR_SIZE)*math.clamp(far,0,1)
+	local x,y=Camera.worldToScreenCoordinates(c,0,0)
+	local w,h=math.max(1,c.viewportWidth),math.max(1,c.viewportHeight)
+	local position=UDim2.fromScale((x-c.left)/w,(y-c.top)/h)
+	if self.pins.Position~=position then self.pins.Position=position end
+	local extent=UDim2.fromScale(core.width*c.scale/zoomed/w,core.height*c.scale/zoomed/h)
+	if self.pins.Size~=extent then self.pins.Size=extent end
+	if self.pinScale.Scale~=zoomed then self.pinScale.Scale=zoomed end
+	return zoomed
 end
 
 function Extras.step(self: any, now: number, cameraChanged: boolean)
@@ -241,9 +285,9 @@ function Extras.step(self: any, now: number, cameraChanged: boolean)
 	self.night:update(state,c,phone,now,cameraChanged,if cameraChanged then 0 else 2)
 	if not cameraChanged and not self.dirty and self.tick==state.tick then return end
 	self.tick,self.dirty=state.tick,false
-	local bounds={x=c.left+5,y=c.top+5,w=c.viewportWidth-10,h=c.viewportHeight-10}
+	local zoomed=moveLayer(self,c)
 	local layout=self.layout
-	layout:begin(bounds,r.labelOccluders,self.names,phone,if cameraChanged then 0 else 2)
+	layout:begin({x=c.left+5,y=c.top+5,w=c.viewportWidth-10,h=c.viewportHeight-10},r.labelOccluders,phone,if cameraChanged then 0 else 2)
 	local candidates=self.candidates
 	table.clear(candidates)
 	local base=if phone then 26 else 34
@@ -258,6 +302,7 @@ function Extras.step(self: any, now: number, cameraChanged: boolean)
 		local text=""
 		local priority=4
 		local relevant=false
+		local pop=0
 		if kind=="wonder" then
 			local mine=row.holder~=0 and row.holder==state.you
 			if row.moving then
@@ -275,7 +320,7 @@ function Extras.step(self: any, now: number, cameraChanged: boolean)
 				text=row.name
 			end
 			if t.punch and now-t.punch<.32 then
-				size+=math.round(7*(1-(now-t.punch)/.32))
+				pop=.25*(1-(now-t.punch)/.32)
 				self.dirty=true
 			end
 		elseif kind=="meteor" then
@@ -286,22 +331,45 @@ function Extras.step(self: any, now: number, cameraChanged: boolean)
 		elseif kind=="gold" then
 			priority=5
 		end
-		-- Arrows at the edge only for a convoy you can defend or ambush.
-		local chase=relevant
-		if not chase and (sx<bounds.x or sy<bounds.y or sx>bounds.x+bounds.w or sy>bounds.y+bounds.h) then continue end
-		t.index,t.priority,t.chase=index,priority,chase
-		t.sx,t.sy,t.size,t.text=sx,sy,size,text
-		t.width=if text=="" then 0 else math.max(28,#text*9+12)
+		t.index,t.priority,t.relevant,t.pop=index,priority,relevant,pop
+		t.px,t.py,t.sx,t.sy,t.size,t.text=x,y,sx,sy,size,text
 		t.dist=if home then (x-home.x)^2+(y-home.y)^2 else 0
-		table.insert(candidates,t)
-	end
-	table.sort(candidates,earlier)
-	for _,t in candidates do
-		if layout.used>=layout.cap then break end
-		draw(self,t,c)
+		-- Arrows at the edge only for a convoy you can defend or ambush.
+		local reach=size/2+6
+		local inside=sx>=c.left+reach and sy>=c.top+reach and sx<=c.left+c.viewportWidth-reach and sy<=c.top+c.viewportHeight-reach
+		if relevant and not inside and point(self,t,c) then
+			release(self,t)
+		elseif sx<c.left-MARGIN or sy<c.top-MARGIN or sx>c.left+c.viewportWidth+MARGIN or sy>c.top+c.viewportHeight+MARGIN then
+			release(self,t)
+		else
+			table.insert(candidates,t)
+		end
 	end
 	layout:finish()
-	if layout.used==#layout.pool and layout.used<layout.cap and layout.budget==0 then self.dirty=true end
+	table.sort(candidates,earlier)
+	local cap=if phone then CAP.phone else CAP.desktop
+	local room={wonder=cap.wonder,threat=cap.threat,gold=cap.gold}
+	-- Let go first, so what comes in takes a spare view.
+	for _,t in candidates do
+		local group=if t.kind=="wonder" or t.kind=="gold" then t.kind else "threat"
+		local always=t.priority<=2
+		t.shown=always or room[group]>0
+		if not t.shown then release(self,t) elseif not always then room[group]-=1 end
+	end
+	-- (never a new view on a camera callback, and two at most a step)
+	local budget=if cameraChanged then 0 else 2
+	for _,t in candidates do
+		if not t.shown then continue end
+		if not t.view then
+			local v=table.remove(self.spare)
+			if not v and budget>0 then
+				budget-=1
+				v=badge(self.pins)
+			end
+			t.view=v
+		end
+		if t.view then pin(self,t,zoomed) else self.dirty=true end
+	end
 end
 
 return Extras

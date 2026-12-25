@@ -31,6 +31,21 @@ source path. Both paths use the existing fallout mask and terrain pipeline.
   delivery, cloud coverage at both zoom limits, label order, sink direction,
   simultaneous blasts, frame time and texture memory on a weak phone.
 
+## Comic buildings, 2026-12-25
+
+Bruno picked style B from four mock-ups (`art/map/building_icons/`): each
+building in its owner's colour, no badge. `BuildingArt` has one uploaded sheet
+(`scripts/art/building_sheet.py`) with two layers a building, tint and ink, so a
+building is two ImageLabels and needs no composed style. The sheet loads with
+the comic effects (`EffectOverlay` preload). Until then, or if it is refused,
+`StructureAtlas` symbols show as before; `Overlay.prepareFrame` then swaps all
+views at once (`comicBuildings`). Every building is one size, 1.135 of the
+64-unit root, and the layer grows to 1.45 times from far away
+(`BuildingArt.boost`). Construction and sabotage grey the tint only.
+`RenderPolicy.comicBuildings = false` brings the plain symbols back.
+Spec: `tests/OpenFrontBuildingArt.spec.luau`. Unmeasured: weak-phone frame time
+with hundreds of buildings in view (two labels each, one before).
+
 ## Wonders and night presentation, 2026-12-24
 
 Bruno asked for a calm match and the existing map style. `EditableRenderer.attachState`
@@ -43,16 +58,18 @@ Existing shared and server rules, roster colours, raster jobs and uploads are un
   unit, name, selection and effect passes. Studio N cycles themed fog, fog with
   lights and lights alone. The day preview lasts eight seconds. The moon, edge
   gradients and owned-tile lights are stationary. There is no whole-map wash.
-- `ExtrasMapOverlay` draws painted badges at Z6 in the moving group. Projection
-  uses tile centres and the same absolute pixels as the HUD and final nation ink.
-  It subtracts the viewport origin once. Camera callbacks reuse existing slots.
-  Normal scene steps add at most two badges and two lights. No extra RenderStepped
-  connection or EditableImage belongs to the map overlay.
-- `ExtrasLayout` tries nearby positions, drops a slip before dropping its badge
-  and slides pointers along an edge. Phone limits are 16 badges and two pointers.
-  Desktop limits are 24 and three. Pointers count toward the badge cap. A crowded
-  board considers the twelve wonders and newest 96 things, favouring convoys the
-  viewer can act on and imminent meteors. Older unclaimed gold may be omitted.
+- `ExtrasMapOverlay` pins painted badges to their tiles (Bruno, 2026-12-25: they
+  hopped around names and swapped pictures as the map moved). Their layer
+  `ExtrasBadges` moves and scales as one with the map, as the structures' does,
+  over the names; a badge keeps its own view while it is in sight. Its UIScale
+  goes from 1 at 4 pixels a tile to .65 at .4; convoys to act on undo it. The
+  limits (phone 6 wonders, 4 threats, 2 gold; desktop 12, 8, 4) leave out yours
+  and convoys to act on, and what is in sight stays first. Camera callbacks
+  never create views; normal steps add at most two badges and two lights. No
+  extra RenderStepped connection or EditableImage belongs to the map overlay.
+- `ExtrasLayout` places only the edge pointers to convoys out of view, clear of
+  the HUD and each other: one on a phone, two on a desktop. The board holds the
+  twelve wonders and the newest 96 things.
 - A holder change gets one short punch. Meteor-to-gold transitions and confirmed
   transport/trade losses within eight tiles of the previous kraken position use
   the existing shockwave pool. The wire has no killer field. The neutral ripple

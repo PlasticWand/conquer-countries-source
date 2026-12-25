@@ -3,6 +3,7 @@
 -- Native text, 64px spawn masks and UIStroke shockwaves approximate GL edges.
 local Atlas = require(script.Parent.FxAtlas)
 local Fx = require(script.Parent.FxState)
+local Buildings = require(script.Parent.BuildingArt)
 local Comic = require(script.Parent.ComicFx)
 local Spawn = require(script.Parent.SpawnOverlay)
 local Camera = require(script.Parent.CameraTransform)
@@ -36,6 +37,13 @@ local function preload(comic:any)
 		l.Image=s.url
 		table.insert(labels,l)
 		byId[string.match(s.url,'%d+') :: string]=s.url
+	end
+	-- (the map's buildings load with them: SceneOverlay)
+	if Policy.comicBuildings and Buildings.url~='' then
+		local l=Instance.new('ImageLabel')
+		l.Image=Buildings.url
+		table.insert(labels,l)
+		byId[string.match(Buildings.url,'%d+') :: string]=Buildings.url
 	end
 	comic.loaded=loaded
 	comic.labels=labels -- (held, so the sheets stay in memory for the match)

@@ -54,6 +54,7 @@ local function label(parent: Instance, name: string, z: number): TextLabel
 	l.Parent = parent
 	return l
 end
+local Building = require(script.Parent.BuildingArt)
 local function image(parent: Instance, content: Content, name: string, z: number): ImageLabel
 	local i = Instance.new("ImageLabel")
 	i.Name, i.BackgroundTransparency, i.BorderSizePixel, i.ZIndex = name, 1, 0, z
@@ -210,7 +211,7 @@ local function newUnit(self: any, id: number, structure: boolean, kind: string):
 	local root = frame(parent, `Unit{id}`, if structure then 5 else 4)
 	local parts = {}
 	local smoothReady=Policy.smoothShips and self.shipArt.content and ShipArt.column(kind)~=nil
-	for band = 0, (if structure then 2 elseif smoothReady then 0 else 3) do
+	for band = 0, (if structure then (if self.comicBuildings then 1 else 2) elseif smoothReady then 0 else 3) do
 		parts[band + 1] = image(root, self.content, `Band{band}`, 5 + band)
 	end
 	local trail = if kind=='Shell' then image(parent, self.content, "ShellTrail", 4) else nil
@@ -340,6 +341,28 @@ local function cappedWarshipBarSize(zoom: number): (number,number,number)
 		math.min(3*zoom,Policy.warshipHealthBarMaxHeight)/factor,
 		math.min(zoom,Policy.warshipHealthBarMaxBorder)/factor
 end
+-- A comic building (BuildingArt) in two parts, tint and ink; alpha is set anew
+-- each time, never on top of the last.
+local function buildingParts(self: any, root: any, parts: {any}, column: number, color: Color3, alpha: number)
+	for i=#parts,3,-1 do parts[i]:Destroy(); parts[i]=nil end
+	if not parts[2] then parts[2]=image(root,self.content,'Band1',6) end
+	local span,inset=UDim2.fromScale(Building.SPAN,Building.SPAN),UDim2.fromScale((1-Building.SPAN)/2,(1-Building.SPAN)/2)
+	for layer=0,1 do
+		local part=parts[layer+1]
+		if part.Image~=Building.url then part.Image=Building.url end
+		if part.ResampleMode~=Enum.ResamplerMode.Default then part.ResampleMode=Enum.ResamplerMode.Default end
+		local x,y,w,h=Building.rect(column,layer)
+		local offset,size=Vector2.new(x,y),Vector2.new(w,h)
+		if part.ImageRectOffset~=offset then part.ImageRectOffset=offset end
+		if part.ImageRectSize~=size then part.ImageRectSize=size end
+		local tint=if layer==0 then Color3.new(Building.tint(color.R,color.G,color.B)) else Color3.new(1,1,1)
+		if part.ImageColor3~=tint then part.ImageColor3=tint end
+		if part.Position~=inset then part.Position=inset end
+		if part.Size~=span then part.Size=span end
+		if part.ImageTransparency~=alpha then part.ImageTransparency=alpha end
+		if not part.Visible then part.Visible=true end
+	end
+end
 local function drawUnit(self: any, id: number, unit: any, fraction: number, poseOnly: boolean?)
 	local renderer = self.renderer
 	local actual = renderer.camera
@@ -379,7 +402,8 @@ local function drawUnit(self: any, id: number, unit: any, fraction: number, pose
 	end
 	local v = Visual.unit(unit, renderer.core.width, actual.scale, fraction, true)
 	if v == nil then hideUnit(self,view); return end
-	local size = v.size / factor
+	local comic=v.structure and self.comicBuildings==true
+	local size = if comic then 64 else v.size / factor -- (comic buildings are all one size)
 	if unit.type == "Transport" or unit.type == "Trade Ship" then size *= Policy.transportScale end
 	local sx, sy = v.x + .5, v.y + .5
 	if view == nil or view.structure ~= v.structure or (unit.type == "Shell" and view.trail == nil) then
@@ -424,6 +448,11 @@ local function drawUnit(self: any, id: number, unit: any, fraction: number, pose
 			local grey=math.clamp(fill.R*.299+fill.G*.587+fill.B*.114,.28,.65)
 			fill,edge=Color3.new(grey,grey,grey),Color3.new(grey*.55,grey*.55,grey*.55)
 		end
+		if comic then
+			if view.iconSlot then self.structureCache:release(view.iconSlot); view.iconSlot,view.iconStyle=nil,nil end
+			buildingParts(self,view.root,view.parts,v.column,fill,if dim then .7 else 0)
+			view.composed,view.appliedStyle,view.dim=true,nil,dim
+		else
 		local style=`{v.column}:{v.dots}:{fill}:{edge}`
 		if view.iconStyle~=style or not view.iconSlot then
 			(if view.structure then self.structureCache else self.mobileCache):release(view.iconSlot)
@@ -468,6 +497,7 @@ local function drawUnit(self: any, id: number, unit: any, fraction: number, pose
 			if dim then for _,part in view.parts do part.ImageTransparency=1-(1-part.ImageTransparency)*.3 end end
 		end
 		if view.composed then view.parts[1].ImageTransparency=if dim then .7 else 0 end
+		end
 	else
 		if smoothShip(self,view,unit.type,if v.angry and view.shipGradient then Color3.new(1,1,1) else fill,
 			v.retreating and not v.angry and math.floor(self.tick*.07)%2==1) then
@@ -1022,7 +1052,7 @@ function Overlay.inspectRange(self:any,tile:number)
 		if not structureRange(self,u) then continue end
 		local dx,dy=(u.tile%width-x)*c.scale,(math.floor(u.tile/width)-y)*c.scale
 		local d=dx*dx+dy*dy
-		local radius=Structure.presentationSize(u.type,c.scale)/2+3
+		local radius=(if self.comicBuildings then 64*self.iconScale*Building.SPAN else Structure.presentationSize(u.type,c.scale))/2+3
 		if d<=radius*radius and d<distance then nearest,distance=id,d end
 	end
 	self.inspectedRange=nearest
@@ -1191,7 +1221,7 @@ local function drawSabotagePreview(self:any,g:any)
 	if tile~=nil then x,y=tile%self.renderer.core.width,math.floor(tile/self.renderer.core.width) end
 	local c=self.renderer.camera
 	local sx,sy=localPos(c,x+.5,y+.5)
-	local size=math.clamp(Structure.presentationSize('City',c.scale)+8,18,64)
+	local size=math.clamp(64*self.iconScale+8,18,64)
 	local bad=g.validated==false or tile==nil or not g.canBuild or g.canAfford==false
 	local color=if bad then ranges().red else ranges().yellow
 	local f=self.sabotageTarget
@@ -1253,7 +1283,6 @@ function Overlay.layoutLabels(self:any)
 	local obstacles=self.renderer.labelOccluders or {}
 	if #obstacles==0 and not self.hadLabelOccluders and #self.titles.players==0 then
 		self.titles:finish()
-		if self.extras then self.extras:labelsChanged() end
 		return
 	end
 	self.hadLabelOccluders=#obstacles>0
@@ -1279,7 +1308,6 @@ function Overlay.layoutLabels(self:any)
 		view.labelDx,view.labelDy=dx,dy
 	end
 	self.titles:draw(self)
-	if self.extras then self.extras:labelsChanged() end
 end
 
 local function placeBuildCost(self:any)
@@ -1352,8 +1380,11 @@ local function drawBuildPreview(self:any)
 				local glyph=if lum<.25 then Color3.new(1,1,1) else fill:Lerp(Color3.new(),.7)
 				view.root.Visible=true; view.root.AnchorPoint=Vector2.new(.5,.5)
 				view.root.Position=UDim2.fromScale((p.x+.5)/core.width,(p.y+.5)/core.height)
-				local size=Structure.presentationSize(g.ghostType,camera.scale)/self.iconScale
+				local size=if self.comicBuildings then 64 else Structure.presentationSize(g.ghostType,camera.scale)/self.iconScale
 				view.root.Size=UDim2.fromOffset(size,size)
+				if self.comicBuildings then
+					buildingParts(self,view.root,view.parts,column,fill,1-p.alpha)
+				else
 				local bx,by,bw,bh=Atlas.shapeRect(column)
 				spritePart(view.parts[1],bx,by,bw,bh,edge)
 				spritePart(view.parts[2],bx,by,bw,bh,fill)
@@ -1364,6 +1395,7 @@ local function drawBuildPreview(self:any)
 				-- Absolute alpha: repeatedly multiplying cached opacity made ghosts
 				-- disappear. Preview symbols never enter confirmed-unit/style caches.
 				for band,part in view.parts do part.Visible=true; part.ImageTransparency=1-p.alpha*(if band==3 then .9 else 1) end
+				end
 				local stroke=view.ghostStroke
 				stroke.Thickness=1.5/self.iconScale
 				stroke.Enabled=g.canUpgrade==true or invalid
@@ -2043,6 +2075,14 @@ function Overlay.clearStatusEvents(self: any)
 end
 function Overlay.prepareFrame(self: any): boolean
 	self.structurePrepareFrame=(self.structurePrepareFrame or 0)+1
+	-- The comic buildings take over once their sheet has loaded, all at once.
+	local comic=self.effects.comic
+	if not self.comicBuildings and Policy.comicBuildings and comic and Building.url~='' and comic.loaded[Building.url] then
+		self.comicBuildings=true
+		self.highlightVersion=(self.highlightVersion or 0)+1
+		self.unitsDirty,self.unitCameraDirty=true,true
+		Overlay.setCamera(self)
+	end
 	if self.atlasPending then
 		local pixels=Atlas.rgba(); StructureCache.setSource(pixels)
 		self.atlas:WritePixelsBuffer(Vector2.zero, Vector2.new(Atlas.width, Atlas.height), pixels)
@@ -2221,7 +2261,7 @@ function Overlay.setCamera(self: any)
 		if pass.frame.Position~=position then pass.frame.Position=position end
 		if pass.scale.Scale~=c.scale/64 then pass.scale.Scale=c.scale/64 end
 	end
-	self.iconScale=Structure.presentationSize('City',c.scale)/64
+	self.iconScale=Structure.presentationSize('City',c.scale)/64*(if self.comicBuildings then Building.boost(c.scale) else 1)
 	local layer=self.layers.Structures
 	if layer.Position~=position then layer.Position=position end
 	local extent=UDim2.fromScale(core.width*c.scale/self.iconScale/math.max(1,c.viewportWidth),core.height*c.scale/self.iconScale/math.max(1,c.viewportHeight))

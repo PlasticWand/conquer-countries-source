@@ -255,12 +255,19 @@ function ExtrasOverlay._news(self: any, extras: any)
 			end
 		end
 	end
-	-- Under a tip's card while one is open (on a phone it lay behind it).
-	local tip = self.ctx.tip and self.ctx.tip()
+	-- Under a tip's card while one is open, and on a phone under the race bar
+	-- (Bruno, 2026-12-25): it lay behind them.
 	local y, tall = 0.2, self.gui.AbsoluteSize.Y
-	if tip and tall > 0 then
-		y = math.max(y, (tip.AbsolutePosition.Y + tip.AbsoluteSize.Y - self.gui.AbsolutePosition.Y + self.headline.AbsoluteSize.Y / 2 + 6) / tall)
+	local function under(panel: any, gap: number)
+		if panel and panel.Visible and tall > 0 then
+			y = math.max(y, (panel.AbsolutePosition.Y + panel.AbsoluteSize.Y - self.gui.AbsolutePosition.Y + gap) / tall)
+		end
 	end
+	local hud = self.ctx.hud()
+	if self.ctx.phone() and hud then
+		under(hud.top, self.headline.TextBounds.Y / 2 + 8)
+	end
+	under(self.ctx.tip and self.ctx.tip(), self.headline.AbsoluteSize.Y / 2 + 6)
 	if math.abs(self.headline.Position.Y.Scale - y) > 0.002 then
 		self.headline.Position = UDim2.fromScale(0.5, y)
 	end
@@ -373,8 +380,8 @@ function ExtrasOverlay._frame(self: any)
 		self.wonderText.Text = `{held}/{extras.need}`
 		self.card.Visible = not over and (clock ~= "" or #extras.wonders > 0)
 	end
-	self.headline.TextSize = if phone then 18 else 27
-	self.headlineStroke.Thickness = if phone then 2 else 3
+	self.headline.TextSize = if phone then 23 else 27
+	self.headlineStroke.Thickness = if phone then 2.5 else 3
 	self:_news(extras)
 	self:_orders(extras, state:me())
 end

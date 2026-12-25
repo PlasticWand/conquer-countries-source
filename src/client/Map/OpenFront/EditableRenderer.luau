@@ -105,7 +105,6 @@ function Renderer.setTerritoryLabelsVisible(s:Renderer,visible:boolean)
 	s.territoryLabelsVisible=visible
 	if s.scene then
 		s.scene.layers.Names.Visible=visible
-		if s.scene.extras then s.scene.extras:labelsChanged(); s.scene.extras:step(os.clock(),true) end
 	end
 end
 

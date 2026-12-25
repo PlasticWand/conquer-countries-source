@@ -38,37 +38,35 @@ return function(t)
 	local function update(s:any,extras:any)
 		s:applyDelta({tick=s.tick+1,tiles=buffer.create(0),extras=extras})
 	end
+	-- Where a pinned badge's centre is on the screen, from its layer.
+	local function centre(r:any,v:any):(number,number)
+		local pins,c=r.scene.extras.pins,r.camera
+		local k=pins.UIScale and pins.UIScale.Scale or r.scene.extras.pinScale.Scale
+		local x=(pins.Position.X.Scale+pins.Size.X.Scale*k*v.root.Position.X.Scale)*c.viewportWidth+c.left
+		local y=(pins.Position.Y.Scale+pins.Size.Y.Scale*k*v.root.Position.Y.Scale)*c.viewportHeight+c.top
+		return x,y
+	end
 	t.test("same-bearing arrows spread, fit and share one phone or desktop limit",function()
 		for _,b in {phone,desktop} do
 			local l=Layout.new(function() return {root={}} end)
-			l:begin(b,{}, {},b==phone,8)
+			l:begin(b,{},b==phone,8)
 			local count=if b==phone then 1 else 2
 			for i=1,count do
-				local v=l:place(1800,159,40,90,true)
-				t.ok(v and v.angle and not v.tagVisible)
+				local v=l:place(1800,159,40)
+				t.ok(v and v.angle)
 				local rect=l.obstacles[i]
 				t.ok(Placement.clear(rect,b,{}))
 				for j=1,i-1 do t.ok(not Placement.intersects(rect,l.obstacles[j])) end
 			end
-			t.eq(l:place(-300,159,40,0,true),nil)
-			t.eq(l:place(-300,159,40,0,false),nil)
+			t.eq(l:place(-300,159,40),nil)
 		end
 	end)
-	t.test("unavailable slots suppress slips or markers, including tiny viewports",function()
+	t.test("no room for an arrow: none, including tiny viewports",function()
 		local l=Layout.new(function() return {root={}} end)
-		local panel={x=175,y=224,w=180,h=30}
-		l:begin(phone,{panel},{},true,2)
-		local v=l:place(220,196,28,120,false)
-		t.ok(v and not v.tagVisible)
-		local name={x=388,y=120,w=64,h=30}
-		l:begin(phone,{panel},{name},true,2)
-		t.ok(l:place(420,135,28,0,false))
-		t.ok(Placement.clear(l.obstacles[3],phone,{name,panel},4))
-		l:begin(phone,{phone},{},true,2)
-		t.eq(l:place(420,135,28,0,true),nil)
-		t.eq(l:place(900,135,28,0,true),nil)
-		l:begin({x=0,y=0,w=40,h=50},{},{},true,2)
-		t.eq(l:place(200,200,40,0,true),nil)
+		l:begin(phone,{phone},true,2)
+		t.eq(l:place(1800,135,28),nil)
+		l:begin({x=0,y=0,w=40,h=50},{},true,2)
+		t.eq(l:place(200,200,40),nil)
 	end)
 	t.test("bounded construction, reuse, slot reset and idempotent teardown",function()
 		local created,destroyed=0,0
@@ -76,13 +74,14 @@ return function(t)
 			created+=1
 			return {root={Visible=true,Destroy=function() destroyed+=1 end}}
 		end)
-		l:begin(desktop,{},{},false,2)
-		local a=assert(l:place(1800,159,40,90,true))
-		local b=assert(l:place(1800,159,40,90,true))
-		t.eq(l:place(232,182,30,0,false),nil)
-		l:begin(desktop,{},{},false,1)
-		local v=assert(l:place(200,300,44,120,false))
-		t.ok(v==a and v.tagVisible and v.angle==nil)
+		l:begin(desktop,{},false,1)
+		local a=assert(l:place(1800,159,40))
+		t.eq(l:place(1800,159,40),nil)
+		l:begin(desktop,{},false,1)
+		t.ok(l:place(-900,300,44)==a)
+		local b=assert(l:place(1800,159,40))
+		l:begin(desktop,{},false,1)
+		l:place(1800,159,40)
 		l:finish()
 		t.eq(b.root.Visible,false)
 		l:reset()
@@ -102,21 +101,26 @@ return function(t)
 			local a=r.scene.extras
 			t.eq(a.night.root.Parent,r.root)
 			t.ok(a.night.root.ZIndex<r.scene.effects.spawn.ZIndex)
-			t.eq(a.layer.Parent,r.guiLayers:parent("Telegraphs"))
-			t.ok(a.layer.ZIndex<r.scene.layers.Names.ZIndex)
-			local v=a.layout.pool[1]
-			local x,y=r:worldToScreen(15.5,16.5)
-			t.eq(v.root.Position,rb.UDim2.fromOffset(math.round(x-12),math.round(y+36)))
-			r:pan(24,12)
-			x,y=r:worldToScreen(15.5,16.5)
-			t.eq(v.root.Position,rb.UDim2.fromOffset(math.round(x-12),math.round(y+36)))
+			t.eq(a.pins.Parent,r.guiLayers:parent("Names"))
+			t.ok(a.pins.ZIndex>r.scene.layers.Names.ZIndex)
+			local v=a.tracks[1].view
+			local spot=v.root.Position
+			for _=1,3 do
+				local x,y=r:worldToScreen(15.5,16.5)
+				local bx,by=centre(r,v)
+				t.near(bx,x,.01)
+				t.near(by,y,.01)
+				r:pan(24,12)
+			end
+			-- (the map moves its layer; the badge itself never changes place)
+			t.eq(v.root.Position,spot)
 			r:setLabelOccluders({phone})
-			t.eq(v.root.Visible,false)
-			r:setLabelOccluders({})
 			t.eq(v.root.Visible,true)
+			t.eq(v.root.Position,spot)
+			r:setLabelOccluders({})
 			t.eq(#e.images,images)
 			r:destroy()
-			t.ok(a.night.root.destroyed and a.layer.destroyed and v.root.destroyed)
+			t.ok(a.night.root.destroyed and a.layer.destroyed and a.pins.destroyed)
 		end
 	end)
 	t.test("capture, impact, ship loss, rebound, snapshot and winner isolate history",function()
@@ -155,23 +159,101 @@ return function(t)
 		t.eq(r:cycleNightLook(),nil)
 		r:destroy()
 	end)
-	t.test("real name bounds have priority over a convoy and recover when labels hide",function()
+	t.test("a wonder lies over a name and never moves for it",function()
 		local _,s,r=setup(board(nil,1))
 		s.names={[1]={x=32,y=32,size=300}}
 		s.NamesChanged:Fire()
 		r:step(1e9,1e9)
-		local a=r.scene.extras
-		local rect=assert(r:playerNameScreenRect(1))
-		t.ok(#a.names>0)
-		t.eq(a.layout.used,1)
-		t.ok(not Placement.intersects(a.layout.obstacles[#a.layout.obstacles],rect))
+		local v=r.scene.extras.tracks.eiffel.view
+		t.ok(r:playerNameScreenRect(1))
+		local spot=v.root.Position
+		t.eq(v.root.Visible,true)
 		r:setTerritoryLabelsVisible(false)
-		t.eq(#a.names,0)
-		local x,y=r:worldToScreen(32.5,32.5)
-		t.near(a.layout.pool[1].x,x,.01)
-		t.near(a.layout.pool[1].y,y,.01)
+		r:step(1e9,1e9)
+		t.eq(v.root.Position,spot)
 		r:setTerritoryLabelsVisible(true)
-		t.ok(not Placement.intersects(a.layout.obstacles[#a.layout.obstacles],rect))
+		r:step(1e9,1e9)
+		t.eq(v.root.Position,spot)
+		t.eq(v.root.Visible,true)
+		r:destroy()
+	end)
+	t.test("panning and zooming never swaps, moves or drops a badge in sight",function()
+		local _,s,r=setup(nil)
+		local b=board()
+		for i=1,12 do
+			table.insert(b.wonders,{id="w"..i,name="W",x=(i*17)%64,y=(i*23)%64,holder=if i==5 then 1 else 0,moving=false,guard=0,near={}})
+		end
+		for i=1,30 do table.insert(b.things,{id=i,kind="gold",x=(i*7)%64,y=(i*11)%64}) end
+		update(s,b)
+		for _=1,20 do r:step(1e9,1e9) end
+		local a,c=r.scene.extras,r.camera
+		local seen=0
+		local function check(move:()->())
+			local before={}
+			for key,track in a.tracks do
+				if track.view then before[key]={view=track.view,image=track.view.icon.Image,at=track.view.root.Position} end
+			end
+			move()
+			for key,was in before do
+				local track=a.tracks[key]
+				local x,y=r:worldToScreen(track.px+.5,track.py+.5)
+				if x<c.left or y<c.top or x>c.left+c.viewportWidth or y>c.top+c.viewportHeight then continue end
+				seen+=1
+				t.ok(track.view==was.view and was.view.root.Visible,`{key} was dropped`)
+				t.eq(was.view.icon.Image,was.image)
+				t.eq(was.view.root.Position,was.at)
+			end
+		end
+		for i=1,60 do
+			check(function() r:pan(math.sin(i/5)*60,math.cos(i/7)*40) end)
+			check(function() r:zoom(400,200,if i%20<10 then -120 else 120) end)
+			check(function() r:step(1e9,1e9) end)
+		end
+		t.ok(seen>500,`only {seen} looks`)
+		t.ok(a.tracks.w5.view~=nil or a.tracks.w5.sx~=nil)
+		r:destroy()
+	end)
+	t.test("wonders at one home stand apart, in the same places at any zoom",function()
+		local _,s,r=setup(nil)
+		for count=1,7 do
+			local b=board()
+			for i=1,count do table.insert(b.wonders,{id="w"..i,name="W",x=20,y=20,holder=1,moving=false,guard=0,near={}}) end
+			update(s,b)
+			for _=1,5 do r:step(1e9,1e9) end
+			local a=r.scene.extras
+			local spots={}
+			local sum=0
+			for i=1,count do
+				local t1=a.tracks["w"..i]
+				local at=t1.view.root.Position
+				sum+=at.Y.Offset
+				for _,other in spots do
+					t.ok(math.abs(other.X.Offset-at.X.Offset)>=t1.size or math.abs(other.Y.Offset-at.Y.Offset)>=t1.size)
+				end
+				spots[i]=at
+			end
+			if count==1 then t.eq(spots[1].X.Offset,0) end
+			if count<=3 then t.eq(sum,0) end
+			r:pan(30,10);r:zoom(300,200,-120)
+			for i=1,count do t.eq(a.tracks["w"..i].view.root.Position,spots[i]) end
+			r:zoom(300,200,120)
+		end
+		r:destroy()
+	end)
+	t.test("badges shrink with the map from far away, one to act on does not",function()
+		local _,s,r=setup(board("gold",1))
+		local a=r.scene.extras
+		for _=1,3 do r:step(1e9,1e9) end
+		local mine,gold=a.tracks.eiffel.view,a.tracks[1].view
+		for _,scale in {.3,1,2.5,6} do
+			r.camera.scale=scale
+			a:step(os.clock(),true)
+			local k=a.pinScale.Scale
+			t.ok(k>=.65 and k<=1)
+			t.eq(gold.grow.Scale,1)
+			t.near(mine.grow.Scale*k,1,1e-3)
+		end
+		t.eq(a.pinScale.Scale,1)
 		r:destroy()
 	end)
 	t.test("phone pressure favours actionable convoys and never allocates on a camera callback",function()
@@ -183,26 +265,33 @@ return function(t)
 		update(s,b)
 		local a=r.scene.extras
 		r:pan(3,4)
-		t.eq(#a.layout.pool,0)
+		local function views():number
+			local n=#a.spare
+			for _,track in a.tracks do if track.view then n+=1 end end
+			return n
+		end
+		t.eq(views(),0)
 		t.eq(#a.items,97)
 		for i=1,12 do
 			r:step(1e9,1e9)
-			t.ok(#a.layout.pool<=math.min(6,i*2))
+			t.ok(views()<=math.min(10,i*2))
 		end
-		t.ok(a.layout.used>2)
-		t.ok(a.layout.pool[1].tag.Text:find("guards"))
-		local before=#a.layout.pool
+		t.ok(views()>2)
+		t.ok(a.tracks.eiffel.view.tag.Text:find("guards"))
+		local before=views()
 		r:pan(11,0)
-		t.eq(#a.layout.pool,before)
+		t.eq(views(),before)
+		local held=a.tracks.eiffel.view
 		update(s,board())
 		r:step(1e9,1e9)
-		for _,v in a.layout.pool do t.eq(v.root.Visible,false) end
+		t.eq(held.root.Visible,false)
+		t.eq(#a.spare,before)
 		r:destroy()
 	end)
 	t.test("three static looks, bounded owned lights, preview reset and picture reuse",function()
 		local e,s,r=setup(board("zombie"))
 		local a=r.scene.extras
-		local v=a.layout.pool[1]
+		local v=a.tracks[1].view
 		local oldImage,oldFill=v.icon.Image,v.root.BackgroundColor3
 		for i=0,4095 do buffer.writeu16(s.tileState,2*i,1) end
 		update(s,board("meteor"))
